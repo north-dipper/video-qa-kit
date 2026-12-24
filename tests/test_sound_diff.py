@@ -174,6 +174,30 @@ class SoundTests(unittest.TestCase):
         self.assertFalse(result["limits"]["high_residual"])
         self.assertEqual([e["segment"] for e in result["candidates"]], [[1, 2]])
 
+    def test_quiet_residual_beside_mute_is_reviewed_separately(self):
+        sr = self.rate
+        rng = np.random.default_rng(183)
+        source = rng.normal(0, 3000, 10 * sr)
+        before = self.wav("source", source)
+        for side, start, end in [("left", 3, 5), ("right", 6, 8)]:
+            with self.subTest(side=side):
+                edited = source.copy()
+                edited[5 * sr:6 * sr] = 0
+                edited[start * sr:end * sr] += rng.normal(0, 145, (end - start) * sr)
+                result = compare.sound(self.ff, before, self.wav(side, edited))
+                self.assertEqual([e["segment"] for e in result["changes"]], [[5, 6]])
+                self.assertEqual([e["segment"] for e in result["candidates"]], [[start, end]])
+
+    def test_decay_keeps_a_gradual_tail_and_contiguous_strong_windows(self):
+        db = np.array([-38., -19., -26., -34., -44., -48.])
+        ratio = np.array([-24., -2., -10., -19., -27., -32.])
+        strong = np.array([True, True, True, False, False, False])
+        grow = np.ones(len(db), dtype=bool)
+        self.assertEqual(list(compare.change_spans(strong, grow, db, ratio)), [(0, 5)])
+        # A level jump on its own cannot establish a new event.
+        db[3:] -= 12
+        self.assertEqual(list(compare.change_spans(strong, grow, db, ratio)), [(0, 5)])
+
     def test_local_residue_does_not_extend_a_level_edit_across_a_music_passage(self):
         sr = self.rate
         rng = np.random.default_rng(316)

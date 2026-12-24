@@ -222,6 +222,22 @@ def classify_windows(db, ratio, gain, tones):
     return strong, grow, weak, tonal, rise, limits
 
 
+def change_spans(strong, grow, db, ratio):
+    """Separate abrupt, quieter residuals from the edges of a strong change."""
+    level, relative = np.diff(db), np.diff(ratio)
+    # Require the same abrupt transition on both scales. Preserve gradual
+    # decays and adjacent strong edits. Weak spans remain available for review.
+    rising = (level >= TRANSIENT_RISE_DB) & (relative >= TRANSIENT_RISE_DB) & ~strong[:-1]
+    falling = (level <= -TRANSIENT_RISE_DB) & (relative <= -TRANSIENT_RISE_DB) & ~strong[1:]
+    split = rising | falling
+    for lo, hi in runs(grow):
+        start = lo
+        for end in (np.flatnonzero(split[lo:hi]) + lo).tolist() + [hi]:
+            if strong[start:end+1].any():
+                yield start, end
+            start = end + 1
+
+
 def sound(ff, old, new):
     """Compare 100 ms windows in the overlap after correcting for a constant delay."""
     offset, matched, windows = estimate_shift(ff, old, new)
@@ -296,9 +312,7 @@ def sound(ff, old, new):
     strong, grow, weak, tonal, rise, limits = classify_windows(db, ratio, np.asarray(gains), tones)
     if shared % step:
         rise[-1] = 0  # A truncated last window is not a full 100 ms measurement.
-    for lo, hi in runs(grow):
-        if not strong[lo:hi+1].any():
-            continue
+    for lo, hi in change_spans(strong, grow, db, ratio):
         changes.append(event(lo, hi))
         weak[lo:hi+1] = False
         rise[lo:hi+1] = 0

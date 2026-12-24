@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Split quiet residuals from an adjacent loud change after an abrupt drop on both measurement scales. Sustained quieter differences remain eligible for review.
 - Build test variants from the same ten-second PCM reference. Preserve compressed audio across visual edits and label separate clipping bursts individually.
 - Use the declared end of a short final AAC packet in MP4 for measurements, comparisons and listening excerpts. This avoids a false edit at the end of a shifted cut on FFmpeg 6.
 - Added a manually triggered Linux and macOS test matrix with Python 3.10 and 3.12. Each job also exercises the installed CLI outside the checkout.
