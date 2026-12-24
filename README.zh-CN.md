@@ -109,4 +109,12 @@ vqa diff cut.mp4 revised.mp4 --issues out/final/report.json --out comparison
 - 抽帧会漏掉短暂异常。实际看过哪些材料由审片人记录。程序核对记录的一致性，不能验证观看行为本身。
 - [开发与测试](docs/testing.md)介绍如何从空环境重现检查。运行依赖只有 NumPy 和外部 FFmpeg。HTML 报告不依赖服务器、脚本或在线字体。
 
-[MIT 许可证](LICENSE)。
+## 反馈与后续计划
+
+遇到[程序错误、漏报或误报](https://github.com/north-dipper/video-qa-kit/issues/new/choose)可以按类型提交。漏报或误报写清时间和现象就够了，视频可选。这里会公开，请去掉私人素材、凭证和本机路径。
+
+- 让助手在同一份看图名额内组织独立复核，把有分歧的地方单独列出来。
+- 用没看过的新片盲测新版取帧方法，固定预算，同时查漏报和误报。
+- 收到第一轮安装反馈后再上 PyPI。
+
+[版本记录](CHANGELOG.md) · [MIT 许可证](LICENSE)

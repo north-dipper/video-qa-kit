@@ -1,0 +1,23 @@
+# Changelog
+
+## Unreleased
+
+- Added a manually triggered Linux and macOS test matrix with Python 3.10 and 3.12. Each job also exercises the installed CLI outside the checkout.
+- Made the aligned Matroska test use PCM audio. Added a separate test for rejecting a 3 ms mismatch between stacked clips. The CLI's timing tolerance is unchanged.
+- Made the English guide the front page, kept a [Chinese guide](README.zh-CN.md), and documented the limits of the initial evaluation.
+- Added separate issue forms for software failures and review mistakes.
+
+## [0.2.0](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.2.0) · 2026-12-24
+
+First public release. The full download includes editable source, a Python wheel and an offline report with a one-frame flash and its recheck.
+
+- Added five review modes and a combined image allowance with `--max-images`.
+- Added `vqa queue` to list or export the next batch of images and account for recorded views.
+- Added `vqa peer` to prepare a shuffled second review in pro mode. A missing second review or a disagreement prevents a ready verdict.
+- Kept the CLI local. The reviewer chooses whether to involve an assistant.
+
+## 0.1.0 · Local prototype
+
+- Added video and audio checks, source-frame extraction, contact sheets and a follow-up pass for specific observations.
+- Added offline HTML, plain-text, Markdown and JSON reports with evidence, plus comparisons against a revised cut.
+- Bundled a silent demo and an optional review skill. This prototype had no public release.

@@ -87,4 +87,12 @@ To export the optional agent skill, run `vqa skill --out ./video-review`. Keep t
 
 Frame numbering starts at zero. Time ranges are half-open. Sampling can miss short events. A technical scan cannot establish that all actions look right, and viewing receipts are self-reported.
 
-See [testing notes](docs/testing.md) and the [MIT license](LICENSE).
+## Feedback and roadmap
+
+[Report a program error or a review mistake](https://github.com/north-dipper/video-qa-kit/issues/new/choose). For a missed issue or false alarm, a timestamp and a description are enough. Videos are optional. Keep private footage, credentials and personal paths out of public reports.
+
+- Let an assistant coordinate independent reviews and flag disagreements within one shared image allowance.
+- Test the revised sampling method on unseen clips with a fixed budget and check both misses and false alarms.
+- Publish to PyPI after the first round of feedback on installation.
+
+[Changelog](CHANGELOG.md) · [Testing notes in Chinese](docs/testing.md) · [MIT license](LICENSE)

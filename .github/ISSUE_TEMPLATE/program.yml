@@ -1,0 +1,36 @@
+name: "Program error / 程序错误"
+description: "Report an installation failure, a crash or an unusable output. 安装失败、运行报错或输出无法打开。"
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue will be public. Remove personal paths, credentials and private material. No video is required.
+        提交后会公开。请删去本机私人路径、凭证和未公开素材。无需提供视频。
+  - type: textarea
+    id: environment
+    attributes:
+      label: "Environment / 运行环境"
+      description: "Include OS, Python version, vqa --version and the first line of ffmpeg -version. 安装失败时写出已知版本即可。"
+      placeholder: |
+        OS and version
+        python --version
+        vqa --version
+        ffmpeg -version
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: "How to reproduce / 复现步骤"
+      description: "Include your command and any relevant options. 用 cut.mp4 等通用文件名替换真实路径，保留命令参数。"
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: symptom
+    attributes:
+      label: "Expected and actual results / 预期和实际结果"
+      description: "Include the relevant error lines if available. 有报错请附上关键几行。"
+    validations:
+      required: true
