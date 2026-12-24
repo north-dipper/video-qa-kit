@@ -10,6 +10,20 @@ Reports and the included review skill are written in Chinese. The CLI help, comm
 
 **Try the report without installing anything.** Download `video-qa-kit-0.2.0.zip` from the [release page](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.2.0). Extract it and open `example/report.html` in a browser, or read `example/brief.txt` with a screen reader. Open `example/comparison/report.md` to check the same frame in the revised cut.
 
+## What we have tested
+
+**Technical faults.** In a [controlled test](cases/README.md), we made eight variants of one clip. Version 0.2.0 flagged the intended defect in each variant and returned no findings on the clean control. We tested a flash, black frames, a duplicate, a drop, a freeze, clipping, silence and an 80 ms audio delay. The delay check used a time-aligned reference mix. A deliberate fade or hold can still trigger a finding on a real edit.
+
+**Visual continuity.** An earlier two-pass AI review (method v3) matched fewer annotations than direct review of evenly sampled frames. We used nine clips across three prompts from the [Spotlight dataset](https://huggingface.co/datasets/UBC-ViL/Spotlight-VideoGen-Errors). Each approach used 216 source frames in total. The two guided rows score the same review with different inclusion rules.
+
+| Review | Observations scored | Matches out of 29 annotations | Mean M |
+| --- | ---: | ---: | ---: |
+| Direct, evenly sampled | 14 | 5 | 0.364 |
+| Guided, confirmed only | 1 | 1 | 0.083 |
+| Guided, including uncertain observations | 8 | 2 | 0.166 |
+
+The [Spotlight](https://spotlight-video.github.io/) scorer pairs observations by timing and description. We used a 0.70 threshold. M averages qualifying pair scores per clip, with zero for no matches, then averages across clips. One baseline match linked different events on inspection. Unmatched observations also need review. These pilot counts cannot establish general accuracy. The revised method (v4) still needs a fresh blind test.
+
 ## First run
 
 Install Python 3.10+ and FFmpeg 6+ with libx264. In the extracted source directory run the commands below. Set `FFMPEG` to the executable path if needed.
