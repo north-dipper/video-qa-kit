@@ -6,6 +6,10 @@ import sys
 import tempfile
 import unittest
 
+import numpy as np
+
+from cases.make_cases import SR, clipping_segments
+
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / "cases" / "out"
 
@@ -13,6 +17,24 @@ CASES = ROOT / "cases" / "out"
 def vqa(*args):
     return subprocess.run([sys.executable, "-m", "vqa", *map(str, args)],
                           cwd=ROOT, check=True, capture_output=True, text=True)
+
+
+class FixtureTests(unittest.TestCase):
+    def test_clipping_labels_keep_distinct_bursts_and_ignore_single_hits(self):
+        samples = np.zeros((6 * SR, 2))
+        samples[4 * SR:4 * SR + 48] = 1
+        samples[4 * SR + SR // 2:4 * SR + SR // 2 + 96, 1] = -1
+        samples[5 * SR - 1] = 1
+        self.assertEqual(clipping_segments(samples), [[4.0, 4.001], [4.5, 4.502]])
+
+    def test_clipping_labels_reject_unrelated_or_insufficient_hits(self):
+        samples = np.zeros((6 * SR, 2))
+        samples[4 * SR:4 * SR + 7] = 1
+        with self.assertRaisesRegex(SystemExit, "No sustained clipping"):
+            clipping_segments(samples)
+        samples[:8] = 1
+        with self.assertRaisesRegex(SystemExit, "outside the edit"):
+            clipping_segments(samples)
 
 
 @unittest.skipUnless((CASES / "answers.json").is_file(), "Generate the case suite first")
@@ -68,5 +90,7 @@ class CaseTests(unittest.TestCase):
             sound = json.loads((Path(tmp) / "diff.json").read_text(encoding="utf-8"))["audio"]
             self.assertEqual(sound["state"], "shifted")
             self.assertEqual(sound["offset_ms"], 80)
+            self.assertEqual(sound["duration_s"], [10.0, 10.0])
+            self.assertAlmostEqual(sound["overlap_s"], 9.92)
             self.assertEqual(sound["changes"], [])
             self.assertIn("晚 80 毫秒", (Path(tmp) / "report.md").read_text(encoding="utf-8"))

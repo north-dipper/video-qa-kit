@@ -46,6 +46,22 @@ def seg(f0, f1):
     return [round(f0 / FPS, 4), round((f1 + 1) / FPS, 4)]
 
 
+def clipping_segments(samples):
+    """Label separate bursts in the decoded fixture, ignoring isolated near-rail samples."""
+    hits = np.flatnonzero((np.abs(samples) >= 0.999).any(axis=1))
+    groups = np.split(hits, np.flatnonzero(np.diff(hits) > SR // 10) + 1)
+    spans = []
+    for group in groups:
+        if len(group) < 8:
+            continue
+        if group[0] < 4 * SR - SR // 100 or group[-1] >= 5 * SR + SR // 100:
+            raise SystemExit("Additional clipping outside the edit. Choose a source with more headroom.")
+        spans.append([round(int(group[0]) / SR, 6), round((int(group[-1]) + 1) / SR, 6)])
+    if not spans:
+        raise SystemExit("No sustained clipping in this section. Choose louder material.")
+    return spans
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", required=True)
@@ -75,11 +91,18 @@ def main():
     venc = ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-r", str(FPS)]
     aenc = ["-c:a", "aac", "-b:a", "192k", "-ar", str(SR)]
 
-    # 1. 干净底片和参考音轨
-    run([ff, "-n", "-loglevel", "error", "-ss", str(a.start), "-t", str(a.dur), "-protocol_whitelist", "file,pipe", "-i", os.path.abspath(a.src),
-         "-vf", f"scale={W}:{H},fps={FPS}", *venc, *aenc, "-ac", "2", o("base.mp4")])
-    run([ff, "-n", "-loglevel", "error", "-i", o("base.mp4"), "-vn", "-ac", "2", "-ar", str(SR),
-         "-c:a", "pcm_s16le", o("base.wav")])
+    # 1. 从原片取同一份 PCM 给所有版本。若先编码底片再解码做变体，
+    # 变体会多压一次 AAC，远离目标编辑的地方也可能出现差异。
+    source = ["-ss", str(a.start), "-t", str(a.dur), "-protocol_whitelist", "file,pipe",
+              "-i", os.path.abspath(a.src)]
+    run([ff, "-n", "-loglevel", "error", *source, "-map", "0:a:0", "-t", str(a.dur),
+         "-af", f"aresample={SR}:async=1:first_pts=0", "-ac", "2", "-c:a", "pcm_s16le", o("base.wav")])
+    raw = run([ff, "-loglevel", "error", "-i", o("base.wav"), "-f", "s16le", "-ac", "2", "-ar", str(SR), "-"]).stdout
+    au = np.frombuffer(raw, np.int16).astype(np.float32).reshape(-1, 2) / 32768.0
+    if len(au) != int(a.dur * SR):
+        raise SystemExit("The reference must contain ten seconds of audio. Choose a longer source interval.")
+    run([ff, "-n", "-loglevel", "error", *source, "-i", o("base.wav"), "-map", "0:V:0", "-map", "1:a:0",
+         "-vf", f"scale={W}:{H},fps={FPS}", *venc, *aenc, o("base.mp4")])
     n_frames = int(round(a.dur * FPS))
 
     # 2. 读底片的帧（逐帧流式，不整片进内存）
@@ -97,8 +120,8 @@ def main():
 
     def write_video(name, transform):
         enc = subprocess.Popen([ff, "-n", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
-                                "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", o("base.wav"),
-                                "-map", "0:v", "-map", "1:a", *venc, *aenc, "-shortest", o(name)],
+                                "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", o("base.mp4"),
+                                "-map", "0:v", "-map", "1:a:0", *venc, "-c:a", "copy", "-shortest", o(name)],
                                stdin=subprocess.PIPE)
         state = {}
         count = 0
@@ -140,9 +163,6 @@ def main():
          "-c:a", "copy", o("dropped.mp4")])
 
     # 3. 声音类：改 wav，画面直接拷贝
-    raw = run([ff, "-loglevel", "error", "-i", o("base.wav"), "-f", "s16le", "-ac", "2", "-ar", str(SR), "-"]).stdout
-    au = np.frombuffer(raw, np.int16).astype(np.float32).reshape(-1, 2) / 32768.0
-
     def write_audio_case(name, samples):
         wav = o(name.replace(".mp4", ".tmp.wav"))
         pcm = (np.clip(samples, -1.0, 32767 / 32768) * 32768).astype(np.int16)
@@ -161,10 +181,7 @@ def main():
     enc = run([ff, "-loglevel", "error", "-i", o("clipping.mp4"), "-vn", "-f", "s16le", "-ac", "2",
                "-ar", str(SR), "-"]).stdout
     ea = np.frombuffer(enc, np.int16).astype(np.float32).reshape(-1, 2) / 32768.0
-    hit = np.where((np.abs(ea) >= 0.999).any(axis=1))[0]
-    if not len(hit):
-        raise SystemExit("No clipping in this section. Choose louder material.")
-    clip_seg = [round(float(hit[0]) / SR, 3), round(float(hit[-1] + 1) / SR, 3)]
+    bursts = clipping_segments(ea)
     s = au.copy(); s[6 * SR:7 * SR] = 0
     write_audio_case("silence.mp4", s)
     shift = int(0.080 * SR)
@@ -190,8 +207,9 @@ def main():
                                                    "reason": "缺第 140 帧，时间戳在 139 和 141 之间空了一格"}]},
             {"file": "freeze.mp4", "expected": [{"type": "freeze", "frames": list(range(170, 218)),
                                                   "segment": seg(170, 217), "reason": "画面定格两秒"}]},
-            {"file": "clipping.mp4", "expected": [{"type": "clipping", "segment": clip_seg,
-                                                    "reason": "4–5 秒加 24 dB，这段里实际削到顶的范围"}]},
+            {"file": "clipping.mp4", "expected": [
+                {"type": "clipping", "segment": span, "reason": "4–5 秒加 24 dB 后实际削顶的区间"}
+                for span in bursts]},
             {"file": "silence.mp4", "expected": [{"type": "silence", "segment": [6.0, 7.0],
                                                    "reason": "一秒静音"}]},
             {"file": "av_offset.mp4", "expected": [{"type": "av_offset", "segment": [0.0, a.dur],
