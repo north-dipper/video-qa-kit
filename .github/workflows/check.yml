@@ -39,9 +39,23 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install --no-install-recommends -y ffmpeg
-      - name: Install FFmpeg on macOS
-        if: runner.os == 'macOS'
+      - name: Install FFmpeg on Apple silicon
+        if: matrix.os == 'macos-15'
         run: brew install ffmpeg
+      - name: Extract pinned FFmpeg on Intel macOS
+        if: matrix.os == 'macos-15-intel'
+        working-directory: ${{ runner.temp }}
+        run: |
+          # Homebrew has no Intel macOS bottle for this formula. Only the
+          # FFmpeg executable from this wheel is used on the disposable runner.
+          python -m pip download --only-binary=:all: --no-deps imageio-ffmpeg==0.8.2
+          wheel=imageio_ffmpeg-0.8.2-py3-none-macosx_10_13_x86_64.whl
+          sha=f9cbd6416cf0238f0e94167d91b3326b22d4588eeae1fd788c2e7cac9fc0c7c5
+          echo "$sha  $wheel" | shasum -a 256 -c -
+          mkdir ffmpeg-bin
+          unzip -p "$wheel" imageio_ffmpeg/binaries/ffmpeg-macos-x86_64-v9.0.2 > ffmpeg-bin/ffmpeg
+          chmod +x ffmpeg-bin/ffmpeg
+          echo "$RUNNER_TEMP/ffmpeg-bin" >> "$GITHUB_PATH"
       - name: Install from the public source tree
         run: |
           ffmpeg -version

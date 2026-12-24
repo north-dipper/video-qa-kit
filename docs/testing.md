@@ -6,6 +6,8 @@
 
 维护者也可以在 GitHub 的 Actions 中手动运行 `Public test suite`。Ubuntu 和 macOS 都使用 Python 3.10 和 3.12，另从源码目录外检查已安装的命令、技能和示例。默认使用 Apple 芯片的 macOS 运行器，排队受限时可勾选 Intel 再试。云端只使用仓库中的自造材料，四项自备片源测试留在本机。
 
+Ubuntu 通过 apt 安装 FFmpeg，Apple 芯片的 Mac 使用 Homebrew。Intel Mac 的测试任务从固定版本的 [imageio-ffmpeg](https://pypi.org/project/imageio-ffmpeg/0.8.2/) 包校验并提取 FFmpeg 可执行文件。这个操作只在临时测试机执行，程序本身不依赖 imageio-ffmpeg。
+
 ```sh
 python -m vqa demo --out demo-test
 python -m unittest discover -s tests -v
