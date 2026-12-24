@@ -4,6 +4,8 @@
 
 ## 从两条已知差异的剪辑开始
 
+维护者也可以在 GitHub 的 Actions 中手动运行 `Public test suite`。Ubuntu 和 macOS 都使用 Python 3.10 和 3.12，另从源码目录外检查已安装的命令、技能和示例。默认使用 Apple 芯片的 macOS 运行器，排队受限时可勾选 Intel 再试。云端只使用仓库中的自造材料，四项自备片源测试留在本机。
+
 ```sh
 python -m vqa demo --out demo-test
 python -m unittest discover -s tests -v
