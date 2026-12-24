@@ -26,6 +26,10 @@ class OutputTests(unittest.TestCase):
         inputs = ["-f", "lavfi", "-i", vf]
         if sound:
             inputs += ["-f", "lavfi", "-i", sound]
+            # The default Matroska audio encoder can delay video PTS by 3 ms
+            # on FFmpeg 6. Use PCM for fixtures that need a common origin.
+            if path.suffix == ".mkv":
+                inputs += ["-c:a", "pcm_s16le"]
         self.ff.run(*inputs, "-c:v", "libx264", "-crf", 12, path)
         return path
 
@@ -50,6 +54,8 @@ class OutputTests(unittest.TestCase):
     def test_stills_clip_and_audio_use_the_same_window(self):
         video = self.movie("red.mkv", "color=red:s=128x72:r=24:d=2", "sine=duration=2:r=48000")
         bottom = self.movie("blue.mkv", "color=blue:s=128x72:r=24:d=2")
+        self.assertEqual(decode(self.ff, video).times[0], 0)
+        self.assertEqual(decode(self.ff, bottom).times[0], 0)
         out = self.run_cli("frames", video, "--from", ".5", "--to", "1", "--fps", 4,
                            "--crop", "2,4,80,60", "--scale", ".5", "--sheet", 2,
                            "--clip", "--slow", 4, "--stack", bottom, "--audio")
@@ -70,6 +76,22 @@ class OutputTests(unittest.TestCase):
         self.assertGreater(frame[30:, :, 2].mean(), 230)
         with wave.open(str(out / "audio.wav")) as audio:
             self.assertEqual(audio.getnframes(), 24000)
+
+    def test_stack_rejects_shift_even_with_equal_frame_counts(self):
+        video = self.movie("aligned.mkv", "color=red:s=128x72:r=24:d=1",
+                           "anullsrc=r=48000:cl=mono:d=1")
+        shifted = self.root / "shifted.mkv"
+        self.ff.run("-itsoffset", "0.003", "-i", video, "-i", video, "-map", "0:v:0",
+                    "-map", "1:a:0", "-c", "copy", shifted)
+        first, second = decode(self.ff, video), decode(self.ff, shifted)
+        self.assertEqual(first.count, second.count)
+        self.assertAlmostEqual(second.times[0] - first.times[0], 0.003)
+        result = subprocess.run([sys.executable, "-m", "vqa", "frames", video, "--stack", shifted,
+                                 "--clip", "--no-stills", "--out", self.root / "out"],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("matching geometry and presentation times", result.stderr)
+        self.assertFalse((self.root / "out" / "clip.mp4").exists())
 
     def test_bad_inputs_never_publish_partial_reports(self):
         video = self.movie("sample.mp4", "testsrc2=s=160x90:r=30:d=1")
