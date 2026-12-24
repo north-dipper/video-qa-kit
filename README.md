@@ -1,0 +1,96 @@
+# Video QA Kit
+
+[English guide](docs/english.md)　·　[审片与补图](docs/review.md)　·　[体检与取帧](docs/probe-frames.md)　·　[比较两版](docs/diff-plan.md)
+
+给做视频的人和 AI 助手用的本地审片工具。遇到一闪而过的白屏，它会把前一帧、当帧和后一帧放在一起。改完再交给它，能按上一版的问题单回到同一位置复查。
+
+![离线报告实截。帆船在第 47 帧和第 49 帧正常显示，第 48 帧整幅变白。](docs/flash-example.png)
+
+这张图来自内置示例。视频长 4 秒，第 2 秒有一帧白屏，时长约 42 毫秒。运行示例不会自动播放视频。
+
+- **一条成片**　检查解码、时间戳、画面异常和声音。拿到带原始帧号和时间的全片拼图。
+- **一个疑点**　告诉它哪几帧不对劲，它会把前后帧排在一起，也能按原片像素裁出局部。没排到和没看过的地方分开记。
+- **两版视频**　对照旧问题和新版，找出修改范围之外的新变化。可另给两条无损终混，追踪轻微的声音改动。
+- **一份可复核的报告**　先听文字简报，再按需要看图、听选段。保留 JSON 供下次复查。
+
+命令行只在本机运行，无需 API 密钥。程序可以测出黑场，黑场是否是有意淡出要由审片人判断。角色变脸、物件突然消失、口型不合拍等内容问题，需要你或能看图、听声音的助手结合证据判断。没有审片记录时，程序不会自动批准交付。
+
+## 从这里开始
+
+准备 Python 3.10 或以上版本、FFmpeg 6 或以上版本。内置示例和慢放导出需要带 libx264 的 FFmpeg。下载源码并进入解压后的项目目录，推荐使用独立环境。
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install .
+vqa --version
+vqa demo --out demo
+```
+
+Windows PowerShell 里用 `py -m venv .venv` 和 `.\.venv\Scripts\Activate.ps1`。找不到 FFmpeg 时可设置环境变量 `FFMPEG`，值为可执行文件的完整路径。也可以用 `python -m vqa` 代替 `vqa`。
+
+打开 `demo/report.html` 看白屏前后，再读 `demo/comparison/report.md`。对照报告会说明新版同一处的白屏检测是否还会触发。两版都保存在本地。每次另用一个空目录，避免混入旧证据。
+
+## 审自己的片子
+
+```sh
+vqa review cut.mp4 --out out
+vqa queue out
+```
+
+用你的文件替换 `cut.mp4`。先看 `out/brief.txt`，也可以直接打开 `out/report.html`。这一步已经包含体检、证据和概览。没有原始工程也能用。
+
+## 想省下助手的用量
+
+只想知道有没有白闪、掉帧或声音故障，可以直接在终端运行 `vqa review cut.mp4 --mode local --out scan`。不会把任何文件发给模型。请云端助手代为运行命令或总结结果的那几轮对话，仍可能占用它的额度。
+
+| `--mode` | 用途 | 两轮计划的帧数上限 | 推荐给助手的图片上限 |
+| --- | --- | ---: | ---: |
+| `local` | 只做本地技术检查 | 不抽看，完整解码 | 0 |
+| `quick` | 初筛几个候选镜头 | 64 | 8 |
+| `standard` | 日常审片，默认 | 144 | 20 |
+| `deep` | 细查动作和局部 | 240 | 40 |
+| `pro` | 重要作品另请独立审片人 | 240 | 初审 40，复核 8 |
+
+程序不启动模型或分身。可用 `--max-images` 压低合计上限。每批开图前查 `queue`，已经看过的记进 `review.json`。图片、文字和音视频各有成本，张数只是控制工作量的办法。要把一批图交给助手，可以只给它以下命令导出的目录。
+
+```sh
+vqa review cut.mp4 --mode quick --max-images 6 --out quick-check
+vqa queue quick-check --limit 2 --out batch-1
+```
+
+复制图片不会自动算成已看。查看、补图、看图记录和专业复核的步骤见[用量说明](docs/review.md)。
+
+## 让助手继续
+
+导出随包附带的 `video-review` 技能，选择自己常用的助手。
+
+```sh
+vqa skill --out "$HOME/.codex/skills/video-review"
+# 或
+vqa skill --out "$HOME/.claude/skills/video-review"
+```
+
+已有同名技能时，先导出到新的目录进行比较。也可以直接把 [SKILL.md](skill/SKILL.md) 指给助手。请让助手使用装好本工具的 Python 环境，并只给它有权查看的材料。使用外部模型时，它所读的图片或声音可能会交给模型提供方处理。
+
+> 请用 video-review 审这条片子。首轮在 out 里，沿用它的档位。按 queue 分批看图，缺证据就补图。先告诉我影响交付的地方，再告诉我哪些没查完。交一份带证据的报告。
+
+自己操作时按[三步说明](docs/review.md)准备疑点和观看记录。以下命令分别补图、出最终报告、对照新版。
+
+```sh
+vqa focus cut.mp4 --work out
+vqa queue out
+vqa report out
+vqa diff cut.mp4 revised.mp4 --issues out/final/report.json --out comparison
+```
+
+分享时保留整个 `out/final/`，里面包含被引用的画面和声音。只需听结论，可以单独带走 `brief.txt`。程序不会自动删除工作目录或修改原片。
+
+## 范围和验证
+
+- 按解码显示顺序从第 0 帧开始编号。时间段含起点、不含终点。原片摘要用于区分同名剪辑。
+- 两版按播放时间对齐。重剪、换序、变速时要人工核对对应位置。像素变化能定位改动，不能单独判断表演或剧情是否正确。
+- 抽帧会漏掉短暂异常。实际看过哪些材料由审片人记录。程序核对记录的一致性，不能验证观看行为本身。
+- [开发与测试](docs/testing.md)介绍如何从空环境重现检查。运行依赖只有 NumPy 和外部 FFmpeg。HTML 报告不依赖服务器、脚本或在线字体。
+
+[MIT 许可证](LICENSE)。

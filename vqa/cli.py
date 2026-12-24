@@ -1,0 +1,171 @@
+"""Command-line interface. Each successful job owns a fresh output directory."""
+import argparse
+import math
+import os
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+
+from . import __version__, budget, demo, diff, frames, plan, probe, report, workspace
+from .media import FFmpeg
+
+
+def default_ffmpeg():
+    """Allow a project-local binary in the venv even without shell activation."""
+    if os.environ.get("FFMPEG"):
+        return os.environ["FFMPEG"]
+    adjacent = Path(sys.executable).with_name("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+    if sys.prefix != sys.base_prefix and adjacent.is_file():
+        return str(adjacent)
+    return "ffmpeg"
+
+
+def number(value):
+    value = float(value)
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError("expected a finite non-negative number")
+    return value
+
+
+def positive_int(value):
+    if int(value) < 1:
+        raise argparse.ArgumentTypeError("expected an integer >= 1")
+    return int(value)
+
+
+def parser():
+    app = argparse.ArgumentParser(prog="vqa", description="Review a local video without uploading it.")
+    app.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    sub = app.add_subparsers(required=True)
+    for name, fn, description in [
+        ("review", workspace.review, "Start here: scan a cut, label overview frames and write an offline report"),
+        ("focus", workspace.focus, "Collect detail frames and context for a review"),
+        ("queue", budget.queue, "List the next pictures within the viewing allowance, without sending them"),
+        ("peer", budget.peer, "Prepare a pro review with neutral filenames and a separate file map"),
+        ("report", report.run, "Merge measured and reviewed findings into HTML, Markdown and JSON"),
+        ("demo", demo.run, "Try two silent cuts and check a single white frame"),
+        ("skill", workspace.skill, "Copy the bundled video-review skill into a new directory"),
+        ("probe", probe.run, "Decode and inspect video and audio"),
+        ("frames", frames.run, "Extract source frames, a contact sheet, a clip or audio"),
+        ("plan", plan.run, "Pick frames for a review within a fixed budget"),
+        ("diff", diff.run, "Compare two cuts and revisit timestamped issues"),
+    ]:
+        cmd = sub.add_parser(name, help=description, description=description)
+        cmd.set_defaults(run=fn)
+        if name in ("review", "diff"):
+            cmd.add_argument("--mode", choices=list(budget.MODES), default="standard",
+                             help="Image allowance: local 0, quick 8, standard 20, deep 40, pro 40 + 8")
+            cmd.add_argument("--max-images", type=positive_int, help="Lower the image allowance, including peer")
+        if name in ("queue", "peer"):
+            cmd.add_argument("work", type=Path, help="Existing review workspace")
+            cmd.add_argument("--review", type=Path, help="Partial viewing receipts (default: WORK/review.json)")
+            if name == "queue":
+                cmd.add_argument("--limit", type=positive_int, help="Show at most this many next images")
+                cmd.add_argument("--out", type=Path, help="Copy only this batch to a new or empty directory")
+            else:
+                cmd.add_argument("--out", type=Path, required=True, help="New or empty handoff directory")
+            continue
+        if name in ("demo", "skill"):
+            cmd.add_argument("--out", type=Path, required=True, help="New or empty directory")
+            if name == "demo":
+                cmd.add_argument("--ffmpeg", default=default_ffmpeg())
+            continue
+        if name == "report":
+            cmd.add_argument("work", type=Path, help="Review workspace or probe directory")
+            cmd.add_argument("--review", type=Path, help="Reviewer JSON (default: WORK/review.json if present)")
+            cmd.add_argument("--out", type=Path, help="New or empty directory (default: WORK/final)")
+            cmd.add_argument("--require-ready", action="store_true",
+                             help="Save the report, then exit 3 unless explicitly approved")
+            continue
+        cmd.add_argument("video", type=Path, metavar="old" if name == "diff" else "video")
+        cmd.add_argument("--ffmpeg", default=default_ffmpeg())
+        if name == "focus":
+            cmd.add_argument("--work", required=True, type=Path, help="Review workspace. Writes WORK/second")
+            cmd.add_argument("--timeline", type=Path, help="Defaults to WORK/actions.json if present")
+            cmd.add_argument("--suspects", type=Path, help="Defaults to WORK/suspects-1.json if present")
+            continue
+        cmd.add_argument("--out", required=True, type=Path,
+                         help="New JSON file" if name == "plan" else "New or empty directory")
+        if name in ("probe", "review"):
+            cmd.add_argument("--reference", "--reference-audio", type=Path,
+                             help="Aligned reference mix for measuring audio delay")
+            if name == "review":
+                cmd.add_argument("--budget", type=positive_int,
+                                 help="Unique planned frames (quick 64, standard 144, deep/pro 240)")
+                cmd.add_argument("--visual-only", action="store_true",
+                                 help="Exclude sound cues from sampling; still measure the soundtrack")
+                cmd.add_argument("--timeline", type=Path, help="Action list to use for the second pass")
+        elif name == "diff":
+            cmd.add_argument("new", type=Path)
+            cmd.add_argument("--issues", type=Path, help="Old report or JSON list of issues")
+            cmd.add_argument("--mixes", nargs=2, type=Path, metavar=("OLD", "NEW"),
+                             help="Also compare the two time-aligned lossless mixes at native precision")
+        elif name == "plan":
+            cmd.add_argument("--budget", type=positive_int, default=144)
+            cmd.add_argument("--allocation", choices=["balanced", "legacy"], default="balanced",
+                             help="Rotate cue kinds or reproduce the original fixed priorities")
+            cmd.add_argument("--timeline", type=Path, help="Optional JSON action list, in seconds")
+            cmd.add_argument("--visual-only", action="store_true",
+                             help="Keep sound findings out of the frame budget")
+            cmd.add_argument("--suspects", type=Path,
+                             help="First-pass JSON suspects with id, overview frames and optional search interval")
+        else:
+            cmd.add_argument("--from", dest="start", type=number, default=0, help="Start seconds, inclusive")
+            cmd.add_argument("--to", dest="end", type=number, help="Stop seconds, exclusive")
+            pick = cmd.add_mutually_exclusive_group()
+            pick.add_argument("--fps", type=number, help="Sample by presentation time without duplicating frames")
+            pick.add_argument("--every", type=positive_int, default=1, help="Take every Kth frame in the window")
+            pick.add_argument("--frames", help="Zero-based absolute indices, e.g. 4,8-11")
+            pick.add_argument("--plan", type=Path, help="Frame selection saved by vqa plan")
+            cmd.add_argument("--part", choices=["overview", "detail", "all"],
+                             help="With --plan, take just the overview or its complement")
+            cmd.add_argument("--crop", metavar="X,Y,W,H", help="Source pixels before scaling")
+            cmd.add_argument("--scale", type=number, default=1)
+            cmd.add_argument("--sheet", metavar="COLUMNS", type=positive_int)
+            cmd.add_argument("--plain-sheet", action="store_true", help="Omit frame numbers and times on sheets")
+            cmd.add_argument("--no-stills", action="store_true",
+                             help="Keep only the sheet, clip or WAV and its index")
+            cmd.add_argument("--clip", action="store_true", help="Also render the continuous window, silent")
+            cmd.add_argument("--slow", type=positive_int, help="Integer slowdown for --clip")
+            cmd.add_argument("--stack", type=Path, help="Aligned second video below the first in --clip")
+            cmd.add_argument("--audio", action="store_true", help="Also extract the window as a normal speed WAV")
+    return app
+
+
+def main():
+    args = parser().parse_args()
+    try:
+        if args.run is budget.queue and args.out is None:
+            return budget.queue(None, args, None)
+        if args.run in (workspace.focus, report.run):
+            if not args.work.is_dir():
+                raise ValueError("Expected an existing --work directory")
+            args.out = args.work / "second" if args.run is workspace.focus else args.out or args.work / "final"
+        if args.out.is_symlink():
+            raise ValueError("Choose a regular --out path, not a symbolic link")
+        out = args.out.resolve()
+        if args.run is plan.run:
+            if out.exists():
+                raise ValueError("Choose a new --out file for this plan")
+            args.run(FFmpeg(args.ffmpeg), args, out)
+            return 0
+        out.mkdir(parents=True, exist_ok=True)
+        if any(out.iterdir()):
+            raise ValueError("Choose a new or empty --out directory to avoid mixing evidence")
+        with TemporaryDirectory(dir=out) as stage:
+            ff = FFmpeg(args.ffmpeg) if hasattr(args, "ffmpeg") else None
+            status = args.run(ff, args, Path(stage))
+            files = sorted(Path(stage).iterdir(), key=lambda p: p.suffix == ".json")
+            size = sum(p.stat().st_size for p in Path(stage).rglob("*") if p.is_file())
+            if any(other != Path(stage) for other in out.iterdir()):
+                raise ValueError("Output directory changed while preparing evidence")
+            for p in files:
+                p.rename(out / p.name)
+        print(f"{out} ({size / 1048576:.2f} MiB)")
+        return status or 0
+    except (KeyError, TypeError, AttributeError, IndexError, OverflowError) as exc:
+        print(f"vqa: malformed data or missing field: {exc}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError) as exc:
+        print(f"vqa: {exc}", file=sys.stderr)
+        return 1

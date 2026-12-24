@@ -1,0 +1,68 @@
+# 审片人记录
+
+先把 `review.template.json` 复制为同目录的 `review.json`。保留原片的 `sha256`，填写 `source` 和你实际做的检查。下面是填写示意，不能照抄其中的结论、路径和编号。
+
+```json
+{
+  "sha256": "保留模板原值",
+  "source": "ai:填写实际模型名",
+  "seen": ["first/sheet-001.png", "second/context-001-001.png", "extra/title/sheet-001.png"],
+  "heard": [],
+  "checked": ["visual_semantics"],
+  "unchecked": ["audio_visual_events", "片尾小字分辨率不足"],
+  "scope_notes": ["按镜头抽查，手部另外看了原尺寸局部。"],
+  "approve": false,
+  "findings": [
+    {
+      "type": "text_cut",
+      "subject": "右下角字幕",
+      "reason": "第 99 到 101 帧字幕最后一个字被右边缘切掉一半。",
+      "segment": [4.125, 4.25],
+      "frames": [99, 100, 101],
+      "status": "present",
+      "action": "fix",
+      "confidence": "high",
+      "addresses": ["suspect:s1"],
+      "evidence": ["extra/title/sheet-001.png"]
+    }
+  ],
+  "dismissed": []
+}
+```
+
+## 什么算看过
+
+先运行 `vqa queue out`，只打开 `next` 中排到的图。把已经看的相对路径写回 `seen`，再按需取下一批。每位审片人按不同图片路径计数。只列出、复制或导出不算看过，人工超出名额也要照实记录。转交多张拼图前可用 `vqa queue out --limit 3 --out batch` 只导出一小批。
+
+- `source` 用 `ai:模型名`、`human` 或 `engineering`。模型整理的测量结果也要标明测量依据。把你自己的判断写在这里，程序已经测过的项目不用再抄。
+- `seen` 只填实际打开的图片、视频片段。`heard` 填实际听过的 WAV，确实听过整条原声音轨可填 `"source"`。画面内容看过才在 `checked` 填 `visual_semantics`。看过画面且听过声音、核对过事件才填 `audio_visual_events`。若只查了一部分，把遗漏的具体范围另写进 `unchecked`。
+- 文件路径相对工作目录，不带开头的 `out/`。只接受程序登记的媒体。体检证据见 `report.json` 的 `detector.candidates`。拼图、细节和局部放大分别查 `first/`、`second/`、`extra/自定名字/` 下的 `index.json`。需要更多原片帧时，在允许范围内用 `frames` 补图。慢放视频可作上下文，精确帧号以静帧或拼图为准。
+- 每条发现的 `evidence` 必须列在观看或试听记录里，所有引用帧都要在这条发现的证据里。声音问题可用 `frames: []` 和一段 WAV。只听到原片时，先导出对应音段并复听，再引为证据。
+
+## 怎么收每条疑点
+
+- 去向由 `addresses` 或 `dismissed` 记录。程序候选用初始报告里的编号，如 `probe:1`。局部变化用 `spot:1` 这样的编号，证据要包含变化前、当时和后一帧。首轮疑点在原编号前加 `suspect:`，如 `suspect:s1`。若几条指向同一处问题，就在同一条发现的 `addresses` 中写对应编号。新发现可省略 `addresses`。每个编号只能处理一次。
+- 确认且需要修改时用 `present` 和 `fix`。异常成立但要看创作意图时用 `present` 和 `decide`。证据不够用 `unconfirmed` 和 `decide`。证据完全拿不到时不要编造，保留未处理状态，把原因记在 `unchecked`。
+- 确有反证，才写进 `dismissed`。示例为 `{"target":"probe:1","reason":"分镜写明白闪转场，前后帧和转场点都吻合。","evidence":["probe/frame-00000060.png"]}`。别忘了在 `seen` 里如实登记。声音候选应引用体检导出的对应音段。
+- 白闪要引用闪白当帧，时间戳缺口要引用缺口前后两帧。核对局部时，裁切范围要覆盖目标。程序会拒绝完全错开的裁切框和时间段，仍须亲眼辨认画面里有没有拍到目标。
+- `scope_notes` 写约定范围和方法，例如只核单声道版本。影响交付但还没查清的事写入 `unchecked`，会阻止通过。程序分别统计看过整幅和只看过局部的帧号，无须手算。
+- `approve` 默认保持 `false`。只有你明确同意交付时才填 `true`。要看完整套概览、处理完候选和疑点、核对未查范围。有声片还要听过整段声音并复核音画。确实听过整轨且在其中核过一段声音时，`heard` 可只写 `["source"]`，证据仍能引用相应的体检 WAV。没有参考音轨时，仍须说明未测相对偏移。
+
+运行 `python -m vqa report out`。已有最终报告时保留旧版，用 `--out out/final-2` 另存。报告的 `decision` 为 `fix`、`review` 或 `ready`。程序根据审片记录做一致性检查，无法替你证明看过什么。
+
+## 专业档的独立复核
+
+在 `focus` 后运行 `vqa peer out --out check`。只把 `check/images/` 里的无提示文件名图片给复核者，不给首轮结论或映射。收回观察后，主持人对照 `check/key.json` 的 `sha256` 和 `mapping` 写回原相对路径。在主记录顶层加上 `peer`，例如下面的对象。不要预填或虚构另一位的观察。
+
+```json
+{
+  "peer": {
+    "source": "human",
+    "seen": ["second/spot-001-001.png"],
+    "note": "右侧杯子在两帧之间消失，需要再查它是否被遮挡。",
+    "agree": false
+  }
+}
+```
+
+这里的 `agree` 表示独立审片人同意交付。没有复核记录或意见不一致时，保持主记录的 `approve` 为 false。独立复核只计图片，不能补签初审的看图、试听或交付。复核带来的新疑点仍由初审补证并登记，超出剩余名额就写进 `unchecked`。两人都看过的图片会计两次。

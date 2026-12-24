@@ -1,0 +1,326 @@
+"""End-to-end guided review with generated fixtures, without a model, network or font."""
+from html.parser import HTMLParser
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from vqa.media import FFmpeg
+from vqa.records import gaps, ranges
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write(path, data):
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+class Links(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.urls = set()
+        self.headings = []
+        self.images = []
+
+    def handle_starttag(self, tag, pairs):
+        attrs = dict(pairs)
+        if tag == "script" or any(k.startswith("on") for k in attrs):
+            raise AssertionError("Unexpected script in an offline report")
+        if tag in ("h1", "h2"):
+            self.headings.append(attrs.get("id"))
+        if tag == "img":
+            self.images.append(attrs["alt"])
+        for key in ("src", "href"):
+            if key in attrs and not attrs[key].startswith(("#", "data:,")):
+                self.urls.add(attrs[key])
+
+
+class Workflow(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.root = Path(temp.name)
+        ff = FFmpeg(os.getenv("FFMPEG", "ffmpeg"))
+        cls.flash = cls.root / "a cut #1.mp4"
+        cls.clean = cls.root / "clean.mp4"
+        cls.tall = cls.root / "portrait.mp4"
+        cls.sound = cls.root / "audio.mkv"
+        # Keep the sound test visually unambiguous. testsrc2's timer jumps
+        # create independent visual review leads in some FFmpeg builds.
+        ff.run("-f", "lavfi", "-i", "nullsrc=s=192x128:r=24:d=2,geq=lum='80+2*N':cb=128:cr=128",
+               "-f", "lavfi", "-i", "anullsrc=d=2:r=48000",
+               "-c:a", "pcm_s16le", "-c:v", "libx264", "-threads", 1, cls.sound)
+        for video, size, extra in [(cls.flash, "320x180", ",drawbox=color=white:t=fill:enable='eq(n,30)'"),
+                                   (cls.clean, "320x180", ""), (cls.tall, "180x320", "")]:
+            ff.run("-f", "lavfi", "-i", f"testsrc2=size={size}:rate=24:duration=4{extra}",
+                   "-threads", 2, "-c:v", "libx264", "-crf", 12, video)
+        cls.cli("review", cls.flash, "--visual-only", "--budget", 13, "--out", cls.root/"packet")
+        cls.cli("review", cls.clean, "--out", cls.root/"good")
+        cls.cli("review", cls.tall, "--out", cls.root/"vertical")
+
+    @staticmethod
+    def cli(*args, code=0):
+        job = subprocess.run([sys.executable, "-B", "-m", "vqa", *map(str, args)],
+                             capture_output=True, text=True, timeout=90)
+        if job.returncode != code or "Traceback" in job.stderr:
+            raise AssertionError(f"{args}: {job.returncode}\n{job.stderr}")
+        return job
+
+    def setUp(self):
+        self.work = self.root / self._testMethodName
+        shutil.copytree(self.root/"packet", self.work)
+        self.report = read(self.work/"report.json")
+        self.template = read(self.work/"review.template.json")
+        self.proof = self.report["findings"][0]["evidence"]
+
+    def submit(self, data, dest="final", code=0, flags=()):
+        write(self.work/"review.json", data)
+        out = self.work/dest
+        run = self.cli("report", self.work, "--out", out, *flags, code=code)
+        if code == 1:
+            self.assertEqual(list(out.iterdir()), [])
+            self.assertIn("vqa: ", run.stderr)
+        return out
+
+    def review_item(self):
+        return dict(self.template, source="ai:test", checked=["visual_semantics"], seen=self.proof,
+                    findings=[dict(type="flash_frame", subject="画面", frames=[30],
+                                   segment=[1.25, 1.30], status="present", action="fix",
+                                   reason="第 30 帧突然变白。", evidence=self.proof, addresses=["probe:1"])])
+
+    def assert_portable(self, directory):
+        parser = Links()
+        html = (directory / "report.html").read_text()
+        parser.feed(html)
+        self.assertEqual(parser.headings, [None, "scope", "evidence", "decisions", "overview"])
+        self.assertTrue(all((directory/name).is_file() for name in parser.urls))
+        self.assertNotIn(str(self.root), html)
+        self.assertIn("default-src 'none'", html)
+        data = read(directory / "report.json")
+        self.assertTrue(all((directory/key).is_file() for key in data["assets"]))
+        spoken = (directory/"brief.txt").read_text(encoding="utf-8")
+        self.assertNotIn(data["sha256"], spoken)
+        self.assertNotIn(".png", spoken)
+
+    def test_program_never_certifies_a_movie(self):
+        self.assertEqual(self.report["decision"], "review")
+        self.assertEqual(self.report["coverage"]["viewed"], 0)
+        self.assertEqual(self.report["coverage"]["exported"], 4)
+        self.assertEqual(self.report["findings"][0]["frames"], [30])
+        self.assertIn("visual_semantics", self.report["unchecked"])
+        self.assertEqual(read(self.root/"good/report.json")["decision"], "review")
+        self.assert_portable(self.work)
+        final = self.work/"final"
+        self.cli("report", self.work, "--require-ready", code=3)
+        self.assert_portable(final)
+        self.assertFalse((final/"review.json").exists())
+
+    def test_confirm_and_recheck_revision(self):
+        data = self.review_item()
+        final = self.submit(data, code=3, flags=["--require-ready"])
+        result = read(final/"report.json")
+        self.assertEqual(result["decision"], "fix")
+        self.assertEqual(result["coverage"]["viewed"], 3)
+        self.assertEqual(len(result["findings"]), 1)
+        self.assertEqual(result["findings"][0]["source"], "ai:test")
+        self.assertEqual(result["detector"]["candidates"][0]["status"], "pending")
+        self.assertNotIn("visual_semantics", result["unchecked"])
+        self.assertIn("visual_semantics", result["detector"]["unchecked"])
+        self.assert_portable(final)
+        self.cli("diff", self.flash, self.clean, "--issues", final/"report.json", "--out", self.work/"comp")
+        fixed = read(self.work/"comp/diff.json")["findings"]
+        self.assertEqual([s["status"] for s in fixed], ["fixed"])
+        self.cli("diff", self.clean, self.flash, "--issues", final/"report.json",
+                 "--out", self.work/"wrong", code=1)
+
+    def test_hold_for_editor_and_avoid_script_injection(self):
+        data = self.review_item()
+        f = data["findings"][0]
+        f["action"] = "decide"
+        f["reason"] = 'This is a <script>alert(1)</script> ![x](https://example.org/x)\n# Title'
+        final = self.submit(data)
+        self.assert_portable(final)
+        self.assertNotIn("![x](", (final/"report.md").read_text())
+        self.assertEqual(read(final/"report.json")["decision"], "review")
+
+    def test_explicit_approval_with_counterevidence(self):
+        first = self.report["overview"]
+        decision = dict(self.template, source="human", checked=["visual_semantics"],
+                        seen=first + self.proof, approve=True,
+                        dismissed=[dict(target="probe:1", reason="A planned white transition.", evidence=self.proof)])
+        out = self.submit(decision, flags=["--require-ready"])
+        report = read(out/"report.json")
+        self.assertEqual(report["decision"], "ready")
+        self.assertEqual(report["findings"], [])
+        self.assertEqual(report["dismissed"][0]["target"], "probe:1")
+        self.assert_portable(out)
+        for i, patch in enumerate([dict(seen=self.proof), dict(checked=[]), dict(dismissed=[]),
+                                   dict(unchecked=["detail"]), dict(approve="true")]):
+            self.submit(dict(decision, **patch), f"bad{i}", code=1)
+
+    def test_one_neighbor_does_not_dismiss_a_flash(self):
+        before, _, after = self.proof
+        decision = dict(self.template, source="human", checked=["visual_semantics"],
+                        seen=self.report["overview"] + [before, after], approve=True,
+                        dismissed=[dict(target="probe:1", reason="The sky is blue.", evidence=[before, after])])
+        self.submit(decision, code=1)
+
+    def test_no_forged_receipts_or_contradictory_verdict(self):
+        data = self.review_item()
+        first = self.report["overview"]
+        for i, patch in enumerate([dict(sha256="0"*64), dict(source=""), dict(seen=[]),
+                                   dict(checked=["audio_visual_events"]), dict(heard=["source"]),
+                                   dict(seen=["../stolen.png"]), dict(seen=["https://remote/image.png"]),
+                                   dict(seen=["probe/../first/sheet-001.png"]),
+                                   dict(approve=True, seen=self.proof+first),
+                                   dict(dismissed=[dict(target="probe:1", evidence=self.proof, reason="OK")])]):
+            self.submit(dict(data, **patch), f"bad{i}", code=1)
+        for i, patch in enumerate([dict(frames=[0]), dict(frames=[True]), dict(segment=[1.4, 1.5]),
+                                   dict(segment=[0, 7]), dict(segment=[0, float("nan")]),
+                                   dict(evidence=[]), dict(status="fixed"), dict(addresses=["unknown"]),
+                                   dict(status="unconfirmed", action="fix")]):
+            bad = dict(data, findings=[dict(data["findings"][0], **patch)])
+            self.submit(bad, f"item{i}", code=1)
+
+    def test_context_reuses_overview_and_records_gaps(self):
+        q = dict(id="sign", frames=[24,48], search=[24,48],
+                 crop=[24,8,64,80], observation="A change here.")
+        write(self.work/"suspects-1.json", [q])
+        self.cli("focus", self.flash, "--work", self.work)
+        first = set(read(self.work/"plan.json")["overview"])
+        more = read(self.work/"second/index.json")
+        detail = {r["frame"] for r in more["frames"]}
+        self.assertFalse(first & detail)
+        self.assertEqual(len(detail | first), 13)
+        group, = more["contexts"]
+        self.assertEqual(group["crop"], q["crop"])
+        self.assertTrue({23,24,25,47,48,49} <= set(group["frames"]) <= first|detail)
+        self.assertEqual([n for page in group["sheets"] for n in page["frames"]], group["frames"])
+        self.cli("report", self.work)
+        result = read(self.work/"final/report.json")
+        item = result["suspects"][0]
+        self.assertEqual(item["outcome"], "pending")
+        self.assertIn("suspect:sign", result["unchecked"])
+        self.assertEqual(item["unviewed_ranges"], [[24,48]])
+        self.assertEqual(item["unexported_ranges"], item["unplanned_ranges"])
+        self.assertTrue(item["unplanned_ranges"])
+        self.assert_portable(self.work/"final")
+        self.cli("focus", self.flash, "--work", self.work, code=1)
+        data = self.review_item()
+        data["seen"] = item["context"] + self.proof
+        data["findings"][0].update(addresses=["probe:1","suspect:sign"], evidence=data["seen"])
+        out = self.submit(data, "merged")
+        merged = read(out/"report.json")
+        self.assertEqual(merged["suspects"][0]["outcome"], "review:1")
+        self.assertEqual(merged["suspects"][0]["unviewed_ranges"], item["unplanned_ranges"])
+        self.assertEqual(merged["coverage"]["viewed"], len(set(group["frames"])|{29,30,31}))
+
+    def test_focus_wrong_video_and_bad_crop_leave_no_artifacts(self):
+        self.cli("focus", self.clean, "--work", self.work, code=1)
+        write(self.work/"suspects-1.json", [dict(id="../x", frames=[24], crop=[0,0,400,200])])
+        self.cli("focus", self.flash, "--work", self.work, code=1)
+        self.assertEqual(list((self.work/"second").iterdir()), [])
+
+    def test_tall_crop_and_extra_frames(self):
+        vertical = self.root/"vertical"
+        self.assert_portable(vertical)
+        self.assertEqual(read(vertical/"report.json")["video"]["width"], 180)
+        self.cli("frames", self.flash, "--frames", "79-81", "--crop", "1,2,40,120",
+                 "--out", self.work/"extra/detail")
+        data = self.review_item()
+        data["seen"].append("extra/detail/frame-00000080.png")
+        out = self.submit(data)
+        self.assertEqual(read(out/"report.json")["coverage"]["viewed"], 4)
+        self.assert_portable(out)
+
+    def test_tamper_and_cross_source_protection(self):
+        original = self.work/self.proof[0]
+        buf = original.read_bytes()
+        original.write_bytes(buf[:-1])
+        self.cli("report", self.work, code=1)
+        original.write_bytes(buf)
+        index = self.work/"first/index.json"
+        write(index, dict(read(index), sha256="0"*64))
+        self.cli("report", self.work, code=1)
+
+    def test_no_following_symlinks(self):
+        image = self.work/self.proof[0]
+        image.unlink()
+        image.symlink_to(self.root/"packet"/self.proof[0])
+        self.cli("report", self.work, code=1)
+        self.assertEqual(list((self.work/"final").iterdir()), [])
+
+    def test_probe_directory_and_tiny_budget(self):
+        small = self.work/"small"
+        self.cli("review", self.flash, "--budget", 1, "--out", small)
+        self.cli("focus", self.flash, "--work", small)
+        self.assertEqual(read(small/"second/index.json")["frames"], [])
+        self.cli("report", self.work/"probe")
+        self.assert_portable(self.work/"probe/final")
+        self.assertEqual(read(self.work/"probe/final/report.json")["decision"], "review")
+
+    def test_inclusive_missing_runs(self):
+        self.assertEqual(ranges([6,2,3,9,6]), [[2,3],[6,6],[9,9]])
+        self.assertEqual(gaps(2, 9, [0, 2, 3, 6, 7, 9, 10]), [[4,5],[8,8]])
+        self.assertEqual(gaps(0, 10**9, {0, 10**9}), [[1, 10**9-1]])
+
+    def test_sound_candidate_and_listening_receipt(self):
+        self.work = self.work/"with-sound"
+        self.cli("review", self.sound, "--visual-only", "--out", self.work)
+        report = read(self.work/"report.json")
+        self.assert_portable(self.work)
+        item, = report["findings"]
+        self.assertEqual(item["type"], "silence")
+        wav, = item["evidence"]
+        self.assertTrue(wav.endswith(".wav"))
+        data = dict(read(self.work/"review.template.json"), source="human",
+                    checked=["visual_semantics", "audio_visual_events"], seen=report["overview"],
+                    heard=[wav], approve=True, dismissed=[dict(target=item["id"], evidence=[wav],
+                                                             reason="Silent test pattern.")])
+        self.submit(data, "only-an-excerpt", code=1)
+        data["heard"] = ["source"]
+        final = self.submit(data, flags=["--require-ready"])
+        self.assertEqual(read(final/"report.json")["decision"], "ready")
+        self.assert_portable(final)
+        self.assertEqual((self.work/wav).read_bytes(), (final/wav).read_bytes())
+        self.cli("frames", self.sound, "--from", "0", "--to", "0.5", "--no-stills",
+                 "--clip", "--audio", "--out", self.work/"extra/snippet")
+        data["seen"].append("extra/snippet/clip.mp4")
+        data["heard"].append("extra/snippet/audio.wav")
+        more = self.submit(data, "with-video")
+        self.assertEqual(read(more/"report.json")["coverage"]["clips"], 1)
+        self.assert_portable(more)
+        other = dict(data, approve=False, findings=[dict(type="pop", subject="late sound",
+                     segment=[1.3, 1.6], status="present", action="fix", reason="click",
+                     evidence=["extra/snippet/audio.wav"])])
+        self.submit(other, "unrelated-audio", code=1)
+        for name in ("clip.mp4", "audio.wav"):
+            asset = self.work/"extra/snippet"/name
+            original = asset.read_bytes()
+            asset.write_bytes(original + b"changed")
+            self.submit(data, f"altered-{name}", code=1)
+            asset.write_bytes(original)
+
+    def test_bundle_and_demo(self):
+        out = self.work/"demo"
+        self.cli("demo", "--out", out)
+        self.assert_portable(out)
+        flash, = read(out/"report.json")["findings"]
+        self.assertEqual((flash["type"], flash["frames"]), ("flash_frame", [48]))
+        diff = read(out/"comparison/diff.json")
+        self.assertEqual([x["status"] for x in diff["findings"]], ["fixed"])
+        self.assertEqual(diff["audio"]["state"], "absent")
+        skill = self.work/"video-review"
+        self.cli("skill", "--out", skill)
+        self.assertTrue((skill/"SKILL.md").is_file())
+        self.assertTrue((skill/"report-format.md").is_file())
+        self.assertTrue((skill/"field-guide.md").is_file())
+        self.assertTrue((skill/"questions/occlusion.md").is_file())
+        self.cli("skill", "--out", skill, code=1)

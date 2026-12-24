@@ -1,0 +1,82 @@
+/* A reading surface with a strip from the cut, no external fonts or runtime. */
+:root {
+  color-scheme: light;
+  --ink: #122d3e;
+  --dim: #445f6d;
+  --line: #cadade;
+  --key: #00695e;
+  --paper: #fff;
+  --wash: #edf4f5;
+}
+* { box-sizing: border-box }
+body {
+  margin: 0;
+  background: var(--wash);
+  color: var(--ink);
+  font: 1.0625rem/1.75 system-ui, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  overflow-wrap: anywhere;
+}
+body.fix { --key: #a43824 }
+main {
+  width: min(100%, 63rem);
+  margin: auto;
+  padding: 0 clamp(1.1rem,5vw,4.5rem) 2rem;
+  background: var(--paper);
+  min-height: 100vh;
+}
+header { padding-top: 1.7rem }
+.brand, footer, nav {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.brand { color: var(--key); font-size: 1.12rem; font-weight: 750 }
+.brand span { font-size: 1rem; letter-spacing: .14em }
+.file { margin-top: 2rem; color: var(--dim) }
+h1, h2, h3, p { margin: 0; text-wrap: pretty }
+h1, h2, h3 { line-height: 1.34 }
+h1 { font-size: clamp(2rem,5vw,3.25rem); margin: .35rem 0 .7rem }
+p { max-width: 46em; margin: .55rem 0 }
+.lead { max-width: 36em; font-size: clamp(1.12rem,2.5vw,1.36rem) }
+.spec, .trace, footer, .file { font-size: .94rem; color: var(--dim); font-variant-numeric: tabular-nums }
+.film { display: flex; background: var(--ink); gap: 2px; margin-top: 1.6rem; overflow: hidden }
+.film div { flex: 1; position: relative; overflow: hidden }
+.film img { position: absolute; display: block; height: auto }
+nav { border-bottom: 1px solid var(--line); padding: .2rem 0; margin-bottom: 2rem }
+a { color: var(--key); text-underline-offset: .22em; text-decoration-thickness: 1px }
+nav a { display: inline-flex; align-items: center; min-height: 44px; padding: .25rem 0; font-weight: 650 }
+a:hover { text-decoration-thickness: 2px }
+:focus-visible { outline: 3px solid #137cce; outline-offset: 3px }
+h2 { margin: 2.45rem 0 1rem; font-size: 1.54rem; scroll-margin-top: 1rem }
+.scope { display: grid; grid-template-columns: 9em 1fr; margin-bottom: .65rem }
+.scope + .scope { margin-bottom: 1.1rem }
+.scope strong { color: var(--key) }
+article { border-left: 3px solid var(--line); padding: 0 0 .75rem 1.1rem; margin: 0 0 1.7rem }
+h3 { display: flex; align-items: baseline; gap: .4rem 1rem; flex-wrap: wrap; font-size: 1.22rem }
+h3 span { color: var(--key); font-size: 1.08rem; font-variant-numeric: tabular-nums }
+.proof { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(15rem,100%),1fr)); gap: .8rem; margin: .9rem 0 1.3rem }
+.proof a { display: block; font-size: .96rem }
+.proof img, .proof video { display: block; width: 100%; max-height: 70vh; object-fit: contain; background: #10212e; margin-bottom: .35rem; outline: 1px solid var(--line); outline-offset: -1px }
+.proof audio { width: 100%; max-width: 28rem }
+footer { margin-top: 2.8rem; padding-top: 1rem; border-top: 1px solid var(--line); font-size: .86rem }
+@media(max-width:36rem) {
+  .film div:nth-child(even) { display: none }
+  .scope { display: block }
+  .scope strong { display: block }
+  nav a { font-size: .96rem }
+  .file { margin-top: 1.5rem }
+  article { padding-left: .72rem }
+}
+@media(prefers-color-scheme:dark) {
+  :root { --ink:#e7f2f5; --dim:#b7cbd2; --line:#38505d; --paper:#10232e; --wash:#0a1923; --key:#82e0c8; color-scheme:dark }
+  body.fix { --key:#ffaf98 }
+}
+@media print {
+  :root { --ink:#121d26; --paper:white; --dim:#293d4a; --key:#244d5c; --wash:white }
+  main { width: 100%; padding: 0 }
+  nav, footer a { display: none }
+  h2, h3 { break-after: avoid }
+  .proof a, article { break-inside: avoid }
+}

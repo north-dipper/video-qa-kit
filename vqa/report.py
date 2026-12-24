@@ -1,0 +1,318 @@
+"""Merge detector results and first-hand observations without upgrading guesses."""
+from pathlib import Path
+import shutil
+
+from . import budget
+from .media import write_json
+from .records import Packet, array, gaps, load_object, local, numbers, ranges, require_hash, seconds, strings, text
+
+
+def template(digest):
+    return dict(sha256=digest, source="", checked=[], unchecked=[], scope_notes=[], seen=[], heard=[],
+                findings=[], dismissed=[], approve=False)
+
+
+def labels(obj, key):
+    return list(dict.fromkeys(strings(obj.get(key, []), key)))
+
+
+def source_name(data):
+    name = text(data.get("source"), "reviewer source")
+    if name not in ("human", "engineering") and not (name.startswith("ai:") and name[3:].strip()):
+        raise ValueError("Use human, engineering or ai:<model> as the reviewer source")
+    return name
+
+
+def source_frames(packet, keys, region=None):
+    """A different corner of the same frame cannot clear a regional concern."""
+    support = set()
+    for key in keys:
+        asset = packet.assets[key]
+        if region is not None and asset.get("crop") is not None:
+            x, y, w, h = region
+            u, v, a, b = asset["crop"]
+            if x+w <= u or u+a <= x or y+h <= v or v+b <= y:
+                continue
+        support.update(asset["frames"])
+    return support
+
+
+class Review:
+    def __init__(self, packet, data):
+        self.packet = packet
+        self.data = data
+        self.seen = labels(data, "seen")
+        self.heard = labels(data, "heard")
+        self.checked = labels(data, "checked")
+        self.unchecked = labels(data, "unchecked")
+        self.notes = labels(data, "scope_notes")
+        self.viewed = set()
+        self.full = set()
+        self.cropped_images = 0
+        self.resolved = {}
+        self.dismissed = []
+        self.findings = []
+        self.accepted = False
+
+    def read(self):
+        p, data = self.packet, self.data
+        require_hash(data, p.digest, "Review")
+        self.source = source_name(data)
+        approve = data.get("approve", False)
+        if type(approve) is not bool:
+            raise ValueError("approve must be true or false")
+        self.accepted = approve
+        if set(self.checked) & set(self.unchecked):
+            raise ValueError("A check cannot be both completed and unchecked")
+        for key in self.seen:
+            if key not in p.assets or not key.endswith((".png", ".mp4")):
+                raise ValueError(f"Unknown image or clip in seen: {key}")
+            asset = p.assets[key]
+            self.viewed.update(asset["frames"])
+            if asset.get("crop") in (None, [0, 0, p.video["width"], p.video["height"]]):
+                self.full.update(asset["frames"])
+            elif key.endswith(".png"):
+                self.cropped_images += 1
+        for key in self.heard:
+            if not p.video["has_audio"] or (key != "source" and (
+                    key not in p.assets or not key.endswith(".wav"))):
+                raise ValueError(f"Unknown listening evidence: {key}")
+        if "visual_semantics" in self.checked and not self.seen:
+            raise ValueError("Record images or clips in seen before claiming a visual review")
+        if "audio_visual_events" in self.checked and not (self.seen and self.heard):
+            raise ValueError("Checking sound against picture requires seen and heard receipts")
+        for i, row in enumerate(array(data.get("findings", []), "findings"), 1):
+            self.add_finding(row, i)
+        for row in array(data.get("dismissed", []), "dismissed"):
+            key = text(row.get("target"), "dismissal target")
+            proof = self.evidence(row)
+            self.resolve(key, "dismissed", proof)
+            self.dismissed.append(dict(target=key, reason=text(row.get("reason"), "counterevidence"),
+                                       evidence=proof, source=self.source))
+
+    def evidence(self, row):
+        proof = labels(row, "evidence")
+        allowed = set(self.seen + self.heard) - {"source"}
+        if "source" in self.heard:
+            # The excerpt is an attachment to a full listen, not a second listening receipt.
+            allowed.update(f for row in self.packet.candidates.values()
+                           for f in row["evidence"] if f.endswith(".wav"))
+        if not proof or not set(proof) <= allowed:
+            raise ValueError("Cite indexed files that you listed in seen or heard as evidence")
+        return proof
+
+    def resolve(self, key, value, proof):
+        if key in self.resolved:
+            raise ValueError(f"Duplicate resolution: {key}")
+        p = self.packet
+        if key in p.candidates:
+            item = p.candidates[key]
+            support = source_frames(p, proof)
+            if item["type"] in ("silence", "clipping", "av_offset"):
+                covered = set(proof).intersection(item["evidence"])
+            elif "neighbors" in item:
+                covered = set(item["neighbors"]) <= support
+            else:
+                covered = support.intersection(item["frames"])
+            if not covered:
+                raise ValueError(f"Evidence does not cover {key}")
+        elif key in p.signals:
+            support = source_frames(p, proof, p.signals[key]["crop"])
+            if not set(p.signals[key]["frames"]) <= support:
+                raise ValueError(f"Cite all three frames in the affected region for {key}")
+        elif key.startswith("suspect:") and key[8:] in p.suspects:
+            row = p.suspects[key[8:]]
+            support = source_frames(p, proof, row.get("crop"))
+            a, b = min(row["frames"]), max(row["frames"])
+            if not any(a-1 <= n <= b+1 for n in support):
+                raise ValueError(f"Evidence does not cover {key}")
+        else:
+            raise ValueError(f"Unknown resolution target: {key}")
+        self.resolved[key] = value
+
+    def add_finding(self, row, i):
+        p = self.packet
+        status = row.get("status")
+        if status not in ("present", "unconfirmed"):
+            raise ValueError("Reviewer findings use present or unconfirmed")
+        action = row.get("action", "decide")
+        if action not in ("fix", "decide") or (action == "fix" and status != "present"):
+            raise ValueError("Only a confirmed finding can request a fix")
+        confidence = row.get("confidence", "medium")
+        if confidence not in ("high", "medium", "low"):
+            raise ValueError("Invalid confidence")
+        proof = self.evidence(row)
+        ns = sorted(set(numbers(row.get("frames", []), p.count)))
+        supported = source_frames(p, proof)
+        if not set(ns) <= supported:
+            raise ValueError(f"Finding {i} cites frames missing from its evidence")
+        if not ns and not any(path.endswith((".wav", ".mp4")) for path in proof):
+            raise ValueError("Image evidence needs at least one observed frame number")
+        segment = array(row.get("segment"), "segment")
+        if len(segment) != 2:
+            raise ValueError("Use a [start, end] segment in seconds")
+        a, b = map(seconds, segment)
+        if not 0 <= a < b <= p.video["end_s"] + 1e-5:
+            raise ValueError("Finding outside source video")
+        if any(not a-1e-6 <= p.times[n] < b for n in ns if n in p.times):
+            raise ValueError("Cited frames must be in the finding segment")
+        if not ns and not any(
+                lo < b and hi > a for path in proof
+                for lo, hi in [p.assets[path].get("segment", (0, 0))]):
+            raise ValueError("Cite a clip or audio excerpt within the finding segment")
+        key = f"review:{i}"
+        targets = labels(row, "addresses")
+        for target in targets:
+            self.resolve(target, key, proof)
+        self.findings.append(dict(id=key, source=self.source, segment=segment, frames=ns,
+                                  subject=text(row.get("subject"), "subject"),
+                                  type=text(row.get("type"), "type"),
+                                  reason=text(row.get("reason"), "reason"), action=action,
+                                  evidence=proof, confidence=confidence, status=status, addresses=targets))
+
+
+def followups(p, review):
+    indexed = p.selections.get("first", set()) | p.selections.get("second", set())
+    rows = []
+    for ident, signal in p.signals.items():
+        ns = signal["frames"]
+        observed = source_frames(p, review.seen, signal["crop"])
+        rows.append(dict(id=ident, anchors=[signal["frame"]],
+                         observation=f"第 {signal['frame']} 帧附近有局部突变，需结合动作判断。",
+                         outcome=review.resolved.get(ident, "pending"), context=signal.get("evidence", []),
+                         unviewed_neighbors=sorted(set(ns) - observed)))
+    for ident, row in p.suspects.items():
+        key = "suspect:" + ident
+        observed = source_frames(p, review.seen, row.get("crop"))
+        req = p.plan.get("followups", {}).get(ident, {})
+        anchors = sorted(set(row["frames"]))
+        neighbors = {i for n in anchors for i in (n-1, n+1) if 0 <= i < p.count}
+        item = dict(id=key, anchors=anchors, outcome=review.resolved.get(key, "pending"),
+                    observation=text(row.get("observation", "待复核"), "observation"),
+                    context=p.contexts.get(ident, []),
+                    unviewed_neighbors=sorted((neighbors | set(anchors)) - observed))
+        if "search" in row:
+            a, b = row["search"]
+            item.update(search=[a, b], unplanned_ranges=req.get("unplanned_ranges"),
+                        unexported_ranges=gaps(a, b, indexed),
+                        unviewed_ranges=gaps(a, b, observed))
+        rows.append(item)
+    return rows
+
+
+def compose(p, raw):
+    config = budget.current(p)
+    if config and config["mode"] == "local" and raw is not None:
+        raise ValueError("Local mode is detector-only. Create a guided workspace for viewing receipts")
+    if not config and raw and "peer" in raw:
+        raise ValueError("Peer receipts need a pro workspace")
+    review = Review(p, raw if raw is not None else {})
+    if raw is not None:
+        review.read()
+    unresolved = [item for key, item in p.candidates.items() if key not in review.resolved]
+    findings = sorted(unresolved + review.findings, key=lambda item: item["segment"][0])
+    suspects = followups(p, review)
+    checked = list(p.probe["checked"])
+    unchecked = [k for k in p.probe["unchecked"]
+                 if not (k in ("visual_semantics", "audio_visual_events") and k in review.checked)]
+    for k in review.checked:
+        if k not in checked and k not in unchecked:
+            checked.append(k)
+    unchecked.extend(review.unchecked)
+    for s in suspects:
+        if s["outcome"] == "pending" or s.get("unviewed_ranges") or s["unviewed_neighbors"]:
+            unchecked.append(s["id"])
+    blockers = []
+    usage = budget.usage(p, config, raw or {}) if config else None
+    peer = budget.peer_receipt(p, (raw or {}).get("peer"))
+    if config and config["peer"] and not (peer and peer["agree"]):
+        blockers.append("independent visual review not approved")
+        unchecked.append("独立复核尚有分歧" if peer else "尚缺独立复核")
+    overview = p.selections.get("first", set())
+    if not overview or not overview <= review.full:
+        blockers.append("complete overview not seen in full framing")
+    needed = {"visual_semantics"}
+    if p.video["has_audio"]:
+        needed.add("audio_visual_events")
+        if "source" not in review.heard:
+            blockers.append("full soundtrack not heard")
+    blockers.extend(sorted(needed - set(review.checked)))
+    blockers.extend(item["id"] for item in findings)
+    blockers.extend(k for k in unchecked if k.startswith(("suspect:", "spot:")))
+    if review.unchecked:
+        blockers.append("unchecked: " + ", ".join(review.unchecked))
+    has_fix = any(f.get("action") == "fix" for f in findings)
+    if has_fix:
+        decision = "fix"
+    elif review.accepted and not blockers:
+        decision = "ready"
+    else:
+        decision = "review"
+    if review.accepted and decision != "ready":
+        raise ValueError("Cannot approve: " + " / ".join(blockers)
+                         + ". Leave approve=false for a partial review.")
+    exported = p.selections.get("first", set()) | p.selections.get("second", set())
+    used = set(review.seen + review.heard) - {"source"}
+    if peer:
+        used.update(peer["seen"])
+    for item in p.candidates.values():
+        used.update(item["evidence"])
+    used.update(p.overview)
+    for keys in p.contexts.values():
+        used.update(keys)
+    for signal in p.signals.values():
+        used.update(signal.get("evidence", []))
+    data = dict(schema_version=1, file=Path(p.probe["file"]).name, sha256=p.digest,
+                video=p.video, decision=decision, checked=checked, approval_blockers=blockers,
+                unchecked=list(dict.fromkeys(unchecked)), findings=findings, suspects=suspects,
+                dismissed=review.dismissed, resolutions=review.resolved,
+                detector=dict(checked=p.probe["checked"], unchecked=p.probe["unchecked"],
+                              candidates=list(p.candidates.values()), cuts=p.probe.get("cuts", []),
+                              signals=list(p.signals.values())),
+                coverage=dict(budget=p.plan.get("budget"), planned=p.plan.get("count"),
+                              exported=len(exported), viewed=len(review.viewed), full_frames=len(review.full),
+                              crop_only=len(review.viewed - review.full), cropped_images=review.cropped_images,
+                              full_frame_ranges=ranges(review.full), crop_only_ranges=ranges(review.viewed - review.full),
+                              additional_viewed=len(review.viewed - exported),
+                              viewed_ranges=ranges(review.viewed), images=sum(x.endswith(".png") for x in review.seen),
+                              clips=sum(x.endswith(".mp4") for x in review.seen)),
+                overview=p.overview, assets={key: p.assets[key] for key in sorted(used)})
+    if usage:
+        data["usage"] = usage
+    if peer:
+        data["peer"] = peer
+    if "audio" in p.probe:
+        data["audio"] = p.probe["audio"]
+    if raw is not None:
+        data["reviewer"] = dict(source=review.source, checked=review.checked, unchecked=review.unchecked,
+                                scope_notes=review.notes,
+                                approve=review.accepted, seen=review.seen, heard=review.heard)
+    return data
+
+
+def export(work, out, review):
+    from .render import brief, render
+    packet = Packet(work)
+    data = compose(packet, load_object(review) if review is not None else None)
+    markdown, html = render(data)
+    if out != work:
+        for name in data["assets"]:
+            target = out / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(local(packet.root, name), target)
+    write_json(out / "report.json", data)
+    (out / "brief.txt").write_text(brief(data), encoding="utf-8")
+    (out / "report.md").write_text(markdown, encoding="utf-8")
+    (out / "report.html").write_text(html, encoding="utf-8")
+    return data
+
+
+def run(ff, args, out):
+    review = args.review
+    if review is None:
+        auto = local(args.work, "review.json")
+        if auto.exists():
+            review = auto
+    data = export(args.work, out, review)
+    print(f"{data['decision']}: {len(data['findings'])} findings. Open report.html.")
+    return 3 if args.require_ready and data["decision"] != "ready" else 0
