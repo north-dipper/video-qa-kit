@@ -1,0 +1,53 @@
+name: Public test suite
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        python: ["3.10", "3.12"]
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install FFmpeg on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y ffmpeg
+      - name: Install FFmpeg on macOS
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+      - name: Install from the public source tree
+        run: |
+          ffmpeg -version
+          python -m pip install .
+      - name: Run tests without an external clip
+        run: python -m unittest discover -s tests -v
+      - name: Exercise the installed CLI outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          vqa --version
+          vqa skill --out video-review
+          test -s video-review/SKILL.md
+          vqa demo --out demo
+          test -s demo/brief.txt
+          test -s demo/comparison/report.md
+          vqa queue demo --limit 1
