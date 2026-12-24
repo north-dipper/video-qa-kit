@@ -1,5 +1,7 @@
 """Inspect the decoded first audio stream. No ASR or model calls."""
 from contextlib import contextmanager, nullcontext
+from functools import lru_cache
+from pathlib import Path
 import re
 import wave
 
@@ -11,9 +13,59 @@ SR = 48000
 BLOCK = 5 * SR
 
 
+def aac_tail(lines):
+    """Read the last two packets of a stream-copy framecrc listing, in sample ticks."""
+    codec = rate = tb = previous = last = None
+    for row in lines:
+        if row.startswith(b"#codec_id 0:"):
+            codec = row.split()[-1]
+        elif row.startswith(b"#sample_rate 0:"):
+            rate = row.split()[-1]
+        elif row.startswith(b"#tb 0:"):
+            tb = row.split()[-1]
+        elif row.startswith(b"0,"):
+            fields = row.split(b",", 4)
+            if len(fields) < 5:
+                raise ValueError("Incomplete audio packet")
+            previous, last = last, (int(fields[2]), int(fields[3]))
+    if codec != b"aac" or not rate or tb != b"1/" + rate or previous is None:
+        return None
+    pts, duration = last
+    # Only a shortened final access unit on a continuous sample clock.
+    if (previous[1] == 1024 and previous[0] + previous[1] == pts and
+            pts >= 0 and 0 < duration < previous[1]):
+        return pts + duration
+    return None
+
+
+@lru_cache(maxsize=16)
+def _aac_filter(ff, path, signature):
+    # FFmpeg 6 can decode a full AAC frame even if the MP4 packet ends earlier.
+    # Copy the compressed stream once per input. The video is never decoded here.
+    with path.open("rb") as f:
+        if f.read(8)[4:] != b"ftyp":
+            return ""
+    try:
+        with ff.pipe(*source(path), "-map", "0:a:0", "-c:a", "copy", "-f", "framecrc", "-") as (p, _):
+            end = aac_tail(p.stdout)
+    except ValueError:
+        # A minimal FFmpeg build may omit framecrc. Never guess a cutoff.
+        return ""
+    return f"atrim=end_pts={end}," if end is not None else ""
+
+
+def source_trim(ff, path):
+    path = Path(path).resolve(strict=True)
+    if not path.is_file():
+        raise ValueError(f"Expected a regular media file: {path}")
+    stat = path.stat()
+    return _aac_filter(ff, path, (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+
+
 def extract(ff, video, start, end, path):
     ff.run("-abort_on", "empty_output", *source(video), "-map", "0:a:0", "-af",
-           f"aresample={SR}:async=1:first_pts=0,atrim=start={start}:end={end},asetpts=PTS-STARTPTS",
+           f"{source_trim(ff, video)}aresample={SR}:async=1:first_pts=0,"
+           f"atrim=start={start}:end={end},asetpts=PTS-STARTPTS",
            "-c:a", "pcm_s16le", path)
 
 
@@ -21,7 +73,7 @@ def extract(ff, video, start, end, path):
 def pcm(ff, path, measure):
     # Measure loudness and true peak before 16-bit conversion. For comparison,
     # preserve the audio's position on the video timeline, including leading gaps.
-    graph = "[0:a:0]"
+    graph = "[0:a:0]" + source_trim(ff, path)
     if measure is not None:
         graph += ("asplit[stats][a];[stats]silencedetect=n=-60dB:d=0.4,"
                   "ebur128=peak=true:framelog=verbose,anullsink;[a]")

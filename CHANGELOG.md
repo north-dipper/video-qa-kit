@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Use the declared end of a short final AAC packet in MP4 for measurements, comparisons and listening excerpts. This avoids a false edit at the end of a shifted cut on FFmpeg 6.
 - Added a manually triggered Linux and macOS test matrix with Python 3.10 and 3.12. Each job also exercises the installed CLI outside the checkout.
 - Made the aligned Matroska test use PCM audio. Added a separate test for rejecting a 3 ms mismatch between stacked clips. The CLI's timing tolerance is unchanged.
 - Made the English guide the front page, kept a [Chinese guide](README.zh-CN.md), and documented the limits of the initial evaluation.

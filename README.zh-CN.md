@@ -33,6 +33,8 @@
 
 ## 从这里开始
 
+如果使用 FFmpeg 6 检查带 AAC 音轨的 MP4，建议下载[主分支源码](https://github.com/north-dipper/video-qa-kit/archive/refs/heads/main.zip)安装。初版 0.2.0 在声音整体移位时可能把片尾填充误报成改动，主分支已修复这处问题。
+
 准备 Python 3.10 或以上版本、FFmpeg 6 或以上版本。内置示例和慢放导出需要带 libx264 的 FFmpeg。下载源码并进入解压后的项目目录，推荐使用独立环境。
 
 ```sh

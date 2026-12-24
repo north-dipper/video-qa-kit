@@ -26,6 +26,8 @@ The [Spotlight](https://spotlight-video.github.io/) scorer pairs observations by
 
 ## First run
 
+If you use FFmpeg 6 with AAC in MP4, install from [the current source](https://github.com/north-dipper/video-qa-kit/archive/refs/heads/main.zip). It includes a fix for a false change at the end of a shifted audio track. The original 0.2.0 download predates that fix.
+
 Install Python 3.10+ and FFmpeg 6+ with libx264. In the extracted source directory run the commands below. Set `FFMPEG` to the executable path if needed.
 
 ```sh

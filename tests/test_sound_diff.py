@@ -32,6 +32,34 @@ class SoundTests(unittest.TestCase):
             wav.writeframes(raw[:, :bits // 8].tobytes())
         return path
 
+    def test_aac_tail_requires_sample_timing_and_a_short_last_packet(self):
+        header = [b"#codec_id 0: aac", b"#tb 0: 1/48000", b"#sample_rate 0: 48000"]
+        first = b"0, 478208, 478208, 1024, 519, 0x84bb0e07"
+        last = b"0, 479232, 479232, 768, 507, 0xa45af222"
+        self.assertEqual(audio.aac_tail(header + [first, last]), 480000)
+        for lines in (header + [last], header + [first, last.replace(b"768", b"1024")],
+                      header + [first, last.replace(b"479232", b"479234")],
+                      header + [first, last.replace(b"768", b"0")],
+                      [b"#codec_id 0: alac", *header[1:], first, last],
+                      [header[0], b"#tb 0: 1/1000", header[2], first, last]):
+            with self.subTest(lines=lines):
+                self.assertIsNone(audio.aac_tail(lines))
+
+    def test_aac_padding_is_excluded_from_measurements_and_excerpts(self):
+        # Both rates end in a partial packet. Video length must not set the audio cutoff.
+        for rate, duration in ((44100, 1.5), (48000, 0.5)):
+            with self.subTest(rate=rate, duration=duration):
+                cut = self.folder / f"{rate}.mp4"
+                self.ff.run("-f", "lavfi", "-i", f"color=black:r=10:s=96x64:d={duration}",
+                            "-f", "lavfi", "-i", f"anullsrc=r={rate}:cl=mono:d=1",
+                            "-c:v", "libx264", "-c:a", "aac", cut)
+                stats = audio.inspect(self.ff, cut, None)
+                self.assertAlmostEqual(stats["duration_s"], 1.0, places=5)
+                excerpt = self.folder / f"{rate}.wav"
+                audio.extract(self.ff, cut, 0.98, 1.1, excerpt)
+                with wave.open(str(excerpt)) as wav:
+                    self.assertEqual(wav.getnframes(), 960)
+
     def test_master_low_bit_and_length(self):
         # Both inputs would decode to silence at 16 bits.
         samples = np.zeros(44100 * 2, dtype=int)
