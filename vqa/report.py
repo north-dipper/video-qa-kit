@@ -311,6 +311,9 @@ def compose(p, raw):
 
 def observation(p, data, args):
     """Write the same structure consumed by Review, including grouped resolutions."""
+    for key in args.target or []:
+        if key.startswith("probe:"):
+            raise ValueError(f"Use --probe {key} for a detector event. --target accepts spot: and suspect: IDs")
     if not (args.action and args.reason and args.evidence):
         raise ValueError("Supply --action, --reason and --evidence for a finding or dismissal")
     targets = [args.probe] if args.probe else args.target or []
@@ -357,8 +360,6 @@ def observation(p, data, args):
             raise ValueError("A sound finding requires a matching WAV excerpt")
         if kind not in SOUND and not any(k.endswith((".mp4", ".png")) for k in args.evidence):
             raise ValueError("A picture finding requires frame or clip evidence")
-        if any(key.startswith("probe:") for key in targets):
-            raise ValueError("Use --probe for detector events. --target accepts spot: and suspect: IDs")
     data.setdefault("findings", []).append(dict(
         type=kind, subject=subject, frames=ns, segment=segment, status=args.status or "present",
         action=args.action, confidence=args.confidence or "medium", reason=args.reason,
@@ -393,6 +394,7 @@ def record(args):
         data["source"] = args.source
     if not data.get("source"):
         raise ValueError("Supply --source human, engineering or ai:MODEL on the first record")
+    prior = {field: len(labels(data, field)) for field in ("seen", "heard")}
     for field in ("seen", "heard", "checked", "unchecked"):
         data[field] = list(dict.fromkeys(labels(data, field) + getattr(args, field)))
     single = any((args.probe, args.target, args.type, args.frames, args.subject, args.segment,
@@ -415,7 +417,9 @@ def record(args):
         if path.is_symlink() or (fingerprint(path) if path.exists() else None) != original:
             raise ValueError("Review changed while recording. Read it again")
         dest.replace(path)
-    print(f"Saved {len(data['seen'])} view(s) and {len(data['heard'])} listening receipt(s).")
+    seen, heard = len(data["seen"]), len(data["heard"])
+    print(f"Added this time: views {seen-prior['seen']}, listens {heard-prior['heard']}. "
+          f"Total: views {seen}, listens {heard}.")
     if is_diff:
         print("Run vqa report on this comparison to update the brief and next issue list in a new folder.")
     return 0

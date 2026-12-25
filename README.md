@@ -108,8 +108,8 @@ For pro mode, run `vqa peer out --out check` after focus. Only give the independ
 2. Inspect the overview sheets, record your views, then optionally save actions in `out/actions.json` and suspects in `out/suspects-1.json`. A suspect entry uses frame IDs from the overview, as in `{"suspects":[{"id":"s1","frames":[24,48],"search":[24,48],"observation":"Cup missing"}]}`. Use your own frame numbers in both lists.
 3. Run `vqa focus cut.mp4 --work out` and use `vqa queue out` again. Review the suggested details and watch for missing ranges before making claims about a whole interval.
 4. In `out/review.json`, keep the digest, supply a reviewer (`human`, `engineering` or `ai:<name>`), list the assets actually seen or heard, then record supported findings. See [the review example](skill/report-format.md). Skip this file for a detector-only report.
-5. Run `vqa report out`. The portable report is in `out/final/`. Share the directory only if the recipient may see and hear the included evidence. Review decisions are `review`, `fix`, or `ready`. With `--require-ready` an unapproved report is written and the command exits with code 3.
-6. After editing, run `vqa diff cut.mp4 revised.mp4 --issues out/final/report.json --out comparison --lang en`. Read `comparison/brief.txt`, then use `vqa queue comparison` for image pairs. Check retimed and reordered shots yourself. A pixel difference alone cannot confirm a repair.
+5. Run `vqa report out`. The command prints the new report path. The first export uses `out/final/`, then `out/final-2/`, `out/final-3/` and so on. Share the folder only if the recipient may see and hear the included evidence. Review decisions are `review`, `fix`, or `ready`. With `--require-ready` an unapproved report is written and the command exits with code 3.
+6. After editing, run `vqa diff cut.mp4 revised.mp4 --issues out --out comparison --lang en`. Read `comparison/brief.txt`, then use `vqa queue comparison` for image pairs. Check retimed and reordered shots yourself. A pixel difference alone cannot confirm a repair.
 
 ### Log a finding and check another revision
 
@@ -120,15 +120,17 @@ vqa record out --source human --target suspect:s1 spot:1 --type motion_jump --su
 vqa report out --lang en
 ```
 
-In a comparison, `issue:1` refers to an old issue and `new:1` to a newly detected candidate. Cite all pairs for the row after viewing them. For sound, log both WAV files with `--heard`. A review can mark a row `present`, `unconfirmed` or `dismissed`, or mark an old issue `fixed`. The original measurement remains in the JSON. Use a new output folder if you have already exported a report.
+Use `unexpected_insert` for unrelated footage or a placeholder in a finished edit. In a comparison, `issue:1` refers to an old issue and `new:1` to a newly detected candidate. Cover every comparison point with the pairs or matching full-frame sheets. For sound, log both WAV files with `--heard`. A review can mark a row `present`, `unconfirmed` or `dismissed`, or mark an old issue `fixed`. The original measurement remains in the JSON.
 
 ```sh
 vqa record comparison --source human --issue issue:1 --verdict fixed --reason "The last letter is visible again" --seen pair-00000024-00000024.png --evidence pair-00000024-00000024.png
 vqa report comparison
-vqa diff revised.mp4 third.mp4 --issues comparison/final/issues.json --out next --lang en
+vqa diff revised.mp4 third.mp4 --issues comparison --out next --lang en
 ```
 
-Use `comparison/issues.json` if you have no review receipts. The list is tied to the revised file and excludes fixed and dismissed rows. A new detector alert can travel with it. A picture difference alone stays in the report. Recheck unmapped timings after trims. Divide a shared image allowance between workspaces, for example 10, 5 and 5 with `--max-images`. Each comparison covers the edits, without approving the entire film.
+Pass the workspace directory to `--issues` for the current review, including any records added since the last export. Pass an exported `issues.json` for a particular snapshot. The list is tied to the revised file and excludes fixed and dismissed rows. A picture difference alone stays in the report. Recheck unmapped timings after trims.
+
+Divide a shared image allowance between workspaces, for example 10, 5 and 5 with `--max-images`. If six consecutive black frames were repaired, you can check all six with one image. Use `vqa frames revised.mp4 --frames 42-49 --sheet 4 --no-stills --out comparison/extra/check`, open the sheet from `vqa queue comparison`, then cite `extra/check/sheet-001.png` in both `--seen` and `--evidence`. For a measured fix or new detection, the revised cut suffices. An unconfirmed content issue requires both cuts. Keep each sheet with its original index. A comparison cannot approve the whole film.
 
 To export the optional agent skill, run `vqa skill --out ./video-review`. Keep the accompanying files together. The tool does not select a model for you. If you choose a cloud-based reviewer, check which evidence you are allowing it to read.
 

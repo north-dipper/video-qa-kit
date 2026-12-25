@@ -11,7 +11,7 @@ description: 审一条视频有没有瑕疵、新版有没有修好、几个候�
 
 1. `vqa review cut.mp4 --out out`，读 `out/brief.txt`。默认 standard 首审最多 20 张图。快速初筛加 `--mode quick`（8 张），deep 40 张，pro 首审 40 张、独立复核 8 张。可用 `--max-images N` 再降上限，`--budget` 限制两轮计划帧数。不要擅自加档或调用外部模型。有同起点终混加 `--reference mix.wav`。只要技术检查用 `--mode local`，交简报后停下，说明内容未审。
 2. `vqa queue out --limit 4`，从 next 打开概览。每批看完用 `vqa record out --source ai:MODEL --seen first/sheet-001.png`，替换成实际模型和实际看过的相对路径，可列多个文件。首次要填来源，后续可省略。不能把导出、排队当成看过。文字和试听另耗用量。
-3. 程序已经标出的闪白等不用重抄。没有额外动作或疑点，直接执行 `vqa focus cut.mp4 --work out`。若有，先按[细查手册第 2 步](field-guide.md)写对应文件，再执行 focus。仅有动作时，`out/actions.json` 示例为 `[{"name":"落杯","start":1,"end":2,"events":[{"t":1.5,"kind":"contact"}]}]`。另有疑点时，`out/suspects-1.json` 示例为 `[{"id":"s1","frames":[24],"observation":"杯子突然不见"}]`。只引用概览帧。查两帧之间的变化才加 `"search":[24,48]`，恰好两个递增端点，均须在该条 frames 中。校验失败可纠正格式，focus 成功后保留原始记录。
+3. 程序已经标出的闪白等不用重抄。没有额外动作或疑点，直接执行 `vqa focus cut.mp4 --work out`。若有，先按[细查手册第 2 步](field-guide.md)写对应文件，再执行 focus。仅有动作时，`out/actions.json` 示例为 `[{"name":"落杯","start":1,"end":2,"events":[{"t":1.5,"kind":"contact"}]}]`。另有疑点时，`out/suspects-1.json` 示例为 `{"suspects":[{"id":"s1","frames":[24],"observation":"杯子突然不见"}]}`。只引用概览帧。查两帧之间的变化才加 `"search":[24,48]`，恰好两个递增端点，均须在该条 frames 中。校验失败可纠正格式，focus 成功后保留原始记录。
 
 ## 复核
 
@@ -24,13 +24,17 @@ vqa record out --seen second/event-001-001.png --probe probe:1 --action fix --ev
 
 白闪或连续黑场都看前后正常帧。若打断同一镜头的连续动作、没有淡入淡出或刻意效果线索，建议 fix，注明有意可保留。若两侧镜头不同、转场有规律但意图不明，用 decide。另查是否整个画面左右翻转。切镜列表为空不能证明镜头相同，无声片不能推断对拍。创作说明和实帧吻合才可 dismiss。证据不够保留待查。不要自动修改原片。
 
-6. 额外发现可用 `vqa record out --type visual --subject 杯子 --frames 24 25 --action decide --reason "杯把换边" --evidence second/sheet-001.png`。已关联的疑点加 `--target suspect:s1 spot:1`。证据先记入 seen。按实际画面换帧号和文件名，时间自动补齐。
-7. 实际检查画面后才用 `vqa record out --checked visual_semantics`。明确同意交付且检查完整才加 `--approve`。用 `vqa report out`，读 `out/final/brief.txt`，先说哪里要改，再说待定和漏查。反证、独立复核和批准条件见[交卷格式](report-format.md)。
+6. 额外发现可用 `vqa record out --type visual --subject 杯子 --frames 24 25 --action decide --reason "杯把换边" --evidence second/sheet-001.png`。已关联的疑点加 `--target suspect:s1 spot:1`。无关镜头、误插彩条或占位素材用 `--type unexpected_insert`。证据先记入 seen。按实际画面换帧号和文件名，时间自动补齐。
+7. 实际检查画面后才用 `vqa record out --checked visual_semantics`。有声片还要完整听过原声并核过音画，才可登记 `--heard source --checked audio_visual_events`。用 `vqa report out`，按命令打印的路径读 brief.txt。先说哪里要改，再说待定和漏查。反证一句讲清对象和依据。详见[交卷格式](report-format.md)。
+
+如果做片人明确说“审好就交”或把交付决定交给你，待全部检查通过、没有修改或待定项、`approval_blockers` 为空且你同意交付时，直接以自己的身份运行 `vqa record out --approve` 和 `vqa report out --require-ready`。核实退出码为 0、最新报告为 ready，再交付。无授权就说明只差对方点头。仍有缺口先补查。批准一条片子不包含代发到外部平台。
 
 ## 修改后复查
 
-三版共 20 张图时可先分 10、5、5，在首审和两次对照分别传 `--max-images`。先跑 `vqa diff v1.mp4 v2.mp4 --issues out/final/report.json --out changes`。读 `changes/brief.txt`，用 `vqa queue changes` 选图，按 report.md 的编号核对。像素变化不能证明修好。
+三版共 20 张图时可先分 10、5、5，在首审和两次对照分别传 `--max-images`。先跑 `vqa diff v1.mp4 v2.mp4 --issues out --out changes`。读 `changes/brief.txt`，用 `vqa queue changes` 选图，按 report.md 的编号核对。像素变化不能证明修好。
 
-用 `vqa record changes --source ai:MODEL --seen pair-00000024-00000024.png --issue issue:1 --verdict fixed --reason "字幕已完整" --evidence pair-00000024-00000024.png` 登记实际复核。每条要引用该条全部对照证据，音频用 `--heard`。可选 fixed、present、unconfirmed、dismissed，新增候选 new:1 不能直接判 fixed。
+用 `vqa record changes --source ai:MODEL --seen pair-00000024-00000024.png --issue issue:1 --verdict fixed --reason "v2.mp4 字幕已完整" --evidence pair-00000024-00000024.png` 登记实际复核。证据覆盖该条全部对照点。声音两边都要听，使用 `--heard`。可选 fixed、present、unconfirmed、dismissed，新增候选 new:1 不能直接判 fixed。
 
-登记后跑 `vqa report changes`，读 `changes/final/brief.txt`。下一轮用 `vqa diff v2.mp4 v3.mp4 --issues changes/final/issues.json --out changes23`。没登记则用 `changes/issues.json`。不要手拼清单，不要把已修复的旧问题带回去。
+多帧事件先数剩余名额。程序能判定的画面事件和新增候选，可以用修订版整幅拼图覆盖这些点。例如 `vqa frames v2.mp4 --frames 42-49 --sheet 4 --no-stills --out changes/extra/check`。用 queue 取图，实际看过才把 `extra/check/sheet-001.png` 填进 --seen 和 --evidence。一张拼图计一张。程序无法判定的内容问题需旧、新两边的图，分别导到不同子目录，或直接看对照图。
+
+登记后跑 `vqa report changes`，读本次打印的 brief.txt。每次默认另存到 final、final-2、final-3 等目录。下一轮用 `vqa diff v2.mp4 v3.mp4 --issues changes --out changes23`，直接从工作目录读取最新记录。不要手拼清单或沿用最早导出的快照。

@@ -28,7 +28,10 @@ class Cut:
 def read_issues(path, old):
     if path is None:
         return []
-    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+    if path.is_dir():
+        data = revision.current_issues(path)
+    else:
+        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
     if isinstance(data, dict):
         if "old" in data and "new" in data:
             raise ValueError("Use issues.json from the comparison, not diff.json with old frame numbers")
@@ -349,4 +352,4 @@ def run(ff, args, out):
     data["hashes"] = {p.name: fingerprint(p) for p in sorted(out.iterdir()) if p.is_file()}
     revision.write(data, out)
     print(f"{len(issues)} previous issues, {len(fresh)} new alerts, {len(changes)} visual spans, "
-          f"audio: {sound['state']}. Read brief.txt. Carry issues.json to the next edit.")
+          f"audio: {sound['state']}. Read brief.txt. Pass this directory to --issues for the next edit.")

@@ -9,7 +9,7 @@ SOUND = {"loudness", "true_peak", "clipping", "silence", "av_offset",
          "audio", "pop", "audio_change", "audio_candidate", "mix_change"}
 TYPES = sorted(REPEATABLE | SOUND | {
     "timestamp_gap", "timestamp_order", "visual", "visual_change", "anatomy",
-    "motion_jump", "mirrored_segment", "text_cut", "continuity", "sync",
+    "motion_jump", "mirrored_segment", "text_cut", "continuity", "sync", "unexpected_insert",
 })
 
 

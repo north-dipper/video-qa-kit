@@ -242,7 +242,7 @@ def queue(ff, args, out):
         from . import revision
         receipt = args.review or local(root, "review.json")
         data = revision.load(root, load_object(receipt) if args.review or receipt.exists() else None)
-        result = revision.queue(data, args.limit)
+        result = revision.queue(data, args.limit, root)
     else:
         p, config, data = state(args)
         result = shortlist(p, config, data, args.limit)
@@ -295,7 +295,7 @@ def peer(ff, args, out):
     print(f"{len(mapping)} images. Share only images/ with the independent reader.")
 
 
-def comparison(config, findings, changes, seen=(), limit=None):
+def comparison(config, findings, changes, seen=(), limit=None, extras=()):
     """Never drop actual evidence. Shortlist pairs that need judgment first."""
     def rows(items, label):
         return [[(k, label) for k in item["evidence"] if k.endswith(".png")] for item in items]
@@ -304,14 +304,21 @@ def comparison(config, findings, changes, seen=(), limit=None):
     # Alternate issue and unexpected-change groups so a long issue list
     # cannot displace every off-list change when the allowance is small.
     groups = rotate([rows(leads, "issue"), rows(new, "outside")])
-    order = list(rotate(groups))
+    order = [(k, "extra") for k in extras]
+    order.extend(rotate(groups))
     order.extend(rotate(rows([c for c in changes if not c["outside_issues"]], "change")))
     order.extend(rotate(rows([f for f in findings if f["status"] == "fixed"], "recheck")))
     unique = {}
     for path, why in order:
         unique.setdefault(path, why)
     viewed = set(seen)
-    available = [k for k in unique if k not in viewed]
+    covered = {k for row in findings if row.get("review_evidence") and row["status"] != "unconfirmed"
+               for k in row["evidence"]}
+    # Another content question on that same frame can still need both cuts.
+    for row in leads:
+        if not row.get("review_evidence") or row["status"] == "unconfirmed":
+            covered.difference_update(row["evidence"])
+    available = [k for k in unique if k not in viewed and k not in covered]
     left = max(0, config["primary"]-len(viewed))
     selected = available[:min(left, limit) if limit is not None else left]
     return dict(mode=config["mode"], limit=config["primary"], viewed=len(viewed), left=left,

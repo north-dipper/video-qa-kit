@@ -374,6 +374,37 @@ class Workflow(unittest.TestCase):
         self.assertEqual(item["addresses"], [])
         self.assertEqual(item["confidence"], "high")
 
+    def test_receipt_totals_and_guidance(self):
+        w = self.work
+        page = self.report["overview"][0]
+        args = ("--source", "human", "--seen", page)
+        wrong = self.cli("record", w, *args, "--target", "probe:1", "--action", "fix",
+                         "--evidence", page, "--reason", "test", code=1)
+        self.assertIn("--probe probe:1", wrong.stderr)
+        self.assertFalse((w/"review.json").exists())
+        self.assertIn("Added this time: views 1", self.cli("record", w, *args).stdout)
+        again = self.cli("record", w, *args, "--type", "unexpected_insert", "--subject", "Color bars",
+                         "--frames", 24, "--reason", "Test pattern", "--action", "fix", "--evidence", page)
+        self.assertIn("Added this time: views 0", again.stdout)
+        self.assertIn("Total: views 1", again.stdout)
+        self.cli("diff", self.flash, self.clean, "--issues", w, "--out", w/"live")
+        self.assertIn("unexpected_insert", [i["type"] for i in read(w/"live/diff.json")["findings"]])
+
+    def test_spoken_groups_preserve_different_reasons_and_detailed_records(self):
+        from vqa.render import brief
+        data = self.report
+        sample = data["findings"][0]
+        rows = [dict(sample, frames=[n], segment=[n/24,(n+1)/24], reason=f"第{n}帧近白，切镜处。")
+                for n in (24, 48, 72)]
+        data["findings"] = rows + [dict(sample, reason="另外一处伴随断音。")]
+        spoken = brief(data)
+        self.assertIn("闪白共 3 处", spoken)
+        self.assertIn("1、2、3 秒", spoken)
+        self.assertEqual(spoken.count("切镜处"), 1)
+        self.assertIn("另外一处伴随断音", spoken)
+        self.assertEqual(len(data["findings"]), 4)
+        self.assertIn("第48帧", rows[1]["reason"])
+
     def test_cli_suspect_resolution_and_explicit_approval(self):
         w = self.work
         write(w/"suspects-1.json", [dict(id="one", frames=[24]), dict(id="two", frames=[24])])
@@ -386,7 +417,12 @@ class Workflow(unittest.TestCase):
         self.cli("record", w, "--probe", "probe:1", "--action", "dismiss",
                  "--reason", "Scripted flash", "--seen", *self.proof, "--evidence", *self.proof)
         self.cli("report", w, "--require-ready", code=3)
-        self.assertIn("未发现需改项", (w/"final/brief.txt").read_text(encoding="utf-8"))
+        spoken = (w/"final/brief.txt").read_text(encoding="utf-8")
+        self.assertIn("未发现需改项", spoken)
+        self.assertIn("只差您点头", spoken)
+        self.assertIn("1.25 秒的闪白", spoken)
+        self.assertIn("Scripted flash", spoken)
+        self.assertIn("Same object", spoken)
         self.assertIn("逐帧平均亮度", (w/"final/report.html").read_text(encoding="utf-8"))
         self.cli("record", w, "--approve")
         self.cli("report", w, "--out", w/"approved", "--require-ready")
@@ -398,6 +434,10 @@ class Workflow(unittest.TestCase):
         self.cli("demo", "--out", demo, "--lang", "en")
         w = demo/"comparison"
         item = read(w/"diff.json")["findings"][1]
+        spoken = (w/"brief.txt").read_text(encoding="utf-8")
+        self.assertIn("1 audio difference at", spoken)
+        self.assertIn("White flash.", spoken)
+        self.assertNotIn("1 audio differences", spoken)
         old, new = item["evidence"]
         args = ("--source", "human", "--issue", "issue:2", "--verdict", "fixed",
                 "--reason", "Waves continue", "--evidence", old, new)

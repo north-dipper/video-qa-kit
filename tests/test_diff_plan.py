@@ -113,19 +113,80 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual((event["type"], event["frames"]), ("black_frames", list(range(43, 49))))
         self.cli("diff", v1, v3, "--issues", a/"issues.json", "--out", self.root/"stale", ok=False)
         self.cli("diff", v2, v3, "--issues", a/"diff.json", "--out", self.root/"wrong-file", ok=False)
-        self.cli("diff", v2, v3, "--issues", a/"issues.json", "--out", b)
+        self.cli("diff", v2, v3, "--issues", a/"issues.json", "--out", b, "--max-images", 5)
         self.assertEqual(json.loads((b/"issues.json").read_bytes())["issues"], [])
         self.assertEqual(json.loads((b/"diff.json").read_bytes())["findings"][0]["status"], "fixed")
         summary = (b/"brief.txt").read_text(encoding="utf-8")
         self.assertIn("黑场", summary)
         self.assertNotIn("闪白", summary)
         self.assertNotIn("淡入淡出", summary)
+        # Six pairs would exceed the five-image allowance. Verify the same
+        # measurement from a single indexed sheet of the corrected cut.
+        self.assertEqual(len(json.loads((b/"diff.json").read_bytes())["findings"][0]["points"]), 6)
+        extra = "extra/recheck/sheet-001.png"
+        self.cli("frames", v3, "--frames", "42-49", "--sheet", 4, "--no-stills", "--out", b/"extra/recheck")
+        batch = json.loads(self.cli("queue", b, "--limit", 1).stdout)
+        self.assertEqual(batch["next"], [dict(path=extra, reason="extra")])
+        self.cli("record", b, "--source", "ai:test", "--seen", extra, "--issue", "issue:1",
+                 "--verdict", "fixed", "--evidence", extra, "--reason", "All six frames have returned.")
+        after = json.loads(self.cli("queue", b).stdout)
+        self.assertEqual((after["viewed"], after["left"]), (1, 4))
+        self.assertFalse(after["next"])
+        self.cli("report", b)
+        reviewed = json.loads((b/"final/diff.json").read_bytes())
+        self.assertEqual(reviewed["findings"][0]["review_evidence"], [extra])
+        self.assertEqual(reviewed["reviewer"]["seen"], [extra])
+        self.assertIn(extra, (b/"final/report.md").read_text(encoding="utf-8"))
+        self.assertEqual((b/"final"/extra).read_bytes(), (b/extra).read_bytes())
+        self.assertIn("All six frames", (b/"final/brief.txt").read_text(encoding="utf-8"))
+        index = b/"extra/recheck/index.json"
+        prior = index.read_bytes()
+        index.write_bytes(prior+b" ")
+        self.cli("report", b, "--out", b/"changed-index", ok=False)
+        index.write_bytes(prior)
+        (b/extra).write_bytes(b"wrong")
+        self.cli("report", b, "--out", b/"changed-sheet", ok=False)
+        self.cli("report", a)
+        stale = (a/"final/issues.json").read_bytes()
         proof = fresh["evidence"]
         args = ("--source", "human", "--issue", "new:1", "--reason", "Intentional blackout")
         self.cli("record", a, *args, "--verdict", "fixed", "--seen", *proof, "--evidence", *proof, ok=False)
         self.cli("record", a, *args, "--verdict", "dismissed", "--seen", *proof, "--evidence", *proof)
-        self.cli("report", a)
-        self.assertEqual(json.loads((a/"final/issues.json").read_bytes())["issues"], [])
+        run = self.cli("report", a)
+        self.assertIn("final-2", run.stdout)
+        self.assertEqual((a/"final/issues.json").read_bytes(), stale)
+        self.assertEqual(json.loads((a/"final-2/issues.json").read_bytes())["issues"], [])
+        self.cli("report", a, "--out", a/"final", ok=False)
+        # Directory input consults the receipts, even with competing snapshots.
+        self.cli("diff", v2, v3, "--issues", a, "--out", self.root/"live")
+        self.assertFalse(json.loads((self.root/"live/diff.json").read_bytes())["findings"])
+
+    def test_extra_sheets_bind_cut_region_time_and_seen_receipts(self):
+        w = self.root/"supplement"
+        self.compare(self.flash, self.detail, [{"type":"visual", "frame":30}], w.name)
+        args = ["--source", "human", "--issue", "issue:1", "--verdict", "present",
+                "--reason", "Check the new cut against the old cut"]
+        def sheet(name, video, ns, *options):
+            self.cli("frames", video, "--frames", ns, "--sheet", 3, "--no-stills",
+                     "--out", w/"extra"/name, *options)
+            return "extra/"+name+"/sheet-001.png"
+        old = sheet("old", self.flash, "29-31")
+        new = sheet("new", self.detail, "29-31")
+        for invalid in (sheet("wrong", self.base, "29-31"), sheet("short", self.detail, "27-29"),
+                        sheet("crop", self.detail, "29-31", "--crop", "0,0,60,60")):
+            self.cli("record", w, *args, "--seen", old, invalid, "--evidence", old, invalid, ok=False)
+        self.cli("record", w, *args, "--seen", new, "--evidence", new, ok=False)
+        self.cli("record", w, *args, "--seen", old, "--evidence", old, new, ok=False)
+        self.assertFalse((w/"review.json").exists())
+        self.cli("record", w, *args, "--seen", old, new, "--evidence", old, new)
+        self.cli("report", w)
+        reviewed = json.loads((w/"final/diff.json").read_bytes())
+        self.assertEqual(reviewed["findings"][0]["status"], "present")
+        self.assertEqual(reviewed["findings"][0]["automatic"]["status"], "unconfirmed")
+        handoff = json.loads((w/"final/issues.json").read_bytes())
+        self.assertIn("detail.mp4", handoff["issues"][0]["reason"])
+        self.assertIn("flash.mp4", handoff["issues"][0]["reason"])
+        self.assertEqual(reviewed["findings"][0]["verdict"], args[-1])
 
     def compare(self, old, new, issues, name):
         out = self.root / name

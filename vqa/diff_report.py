@@ -1,6 +1,7 @@
 """Text equivalents for every evidence pair in a version comparison."""
 import html
 import re
+from urllib.parse import quote
 
 from .english import LABELS
 from .probe import LABELS as ZH, luma
@@ -40,7 +41,7 @@ def english_markdown(data):
              "Retiming and reordered shots are not tracked. Review movement and sync separately."]
     for label in ("old","new"):
         cut = data[label]
-        lines.append(f"{label.capitalize()} cut {cut['sha256'][:8]} · {cut['frame_count']} frames · "
+        lines.append(f"{label.capitalize()} cut {plain(cut['file'])} · {cut['sha256'][:8]} · {cut['frame_count']} frames · "
                      f"{time([cut['start_s'], cut['end_s']])}. Sections outside the overlap are not compared.")
     if data["findings"]:
         lines.append("## Previous issues")
@@ -113,7 +114,8 @@ NAMES = {**ZH, "visual": "画面", "audio": "声音", "motion_jump": "动作跳�
          "continuity": "连续性", "sync": "音画同步", "pop": "爆音", "dropped_frame": "掉帧",
          "timestamp_gap": "时间间隔异常", "timestamp_order": "时间戳顺序异常",
          "audio_change": "声音变化", "audio_candidate": "疑似声音变化",
-         "mix_change": "终混变化", "visual_change": "画面变化"}
+         "mix_change": "终混变化", "visual_change": "画面变化",
+         "unexpected_insert": "无关画面或占位素材"}
 SOUND = {"added": "新版增加了音轨。", "removed": "新版移除了音轨。",
          "absent": "两版都没有音轨。", "channel_change": "声道数改变，未逐点比较。",
          "unchanged": "无变化。两版解码到 48 kHz、16 位后的音频采样逐点一致。",
@@ -162,6 +164,10 @@ def decision(row, en):
         lines.append(f"Reviewed by {who}. {plain(row['verdict'])}" if en else
                      f"复核人 {who}。{plain(row['verdict'])}")
         lines.append("Initial detector result — " + auto if en else "程序初判为" + STATUS[auto] + "。")
+        for name in row["review_evidence"]:
+            if name.startswith("extra/"):
+                label = "Reviewed frames" if en else "复核补图"
+                lines.append(f"![{label}]({quote(name)})")
     elif "verdict" in row:
         lines.append(plain(row["verdict"]))
     if row["evidence"] and row["evidence"][0].endswith(".wav"):
@@ -177,9 +183,10 @@ def brief(data, handoff):
     old, fresh = data["findings"], data["new_findings"]
     fixed = sum(r["status"] == "fixed" for r in old)
     left = len(handoff["issues"]) + len(handoff["unmapped"])
-    lines = [f"Revision check. Fixed {fixed} of {len(old)} prior issues. "
-             f"{len(fresh)} new alerts. {left} open items on the list." if en else
-             f"两版对照。旧问题共 {len(old)} 条，已修复 {fixed} 条。"
+    before, after = (" ".join(data[k]["file"].split()) for k in ("old", "new"))
+    lines = [f"Revision check. From {before} to {after}. Fixed {fixed} of {len(old)} prior issues. "
+             f"{counted(len(fresh), 'new alert')}. {counted(left, 'open item')} on the list." if en else
+             f"两版对照。从 {before} 到 {after}。旧问题共 {len(old)} 条，已修复 {fixed} 条。"
              f"新增 {len(fresh)} 条检测提示。问题单上还有 {left} 条待处理。"]
     for row in sorted(old + fresh, key=lambda r: r["status"] in ("fixed", "dismissed")):
         start, end = (f"{s:.4f}".rstrip("0").rstrip(".") for s in row["segment"])
@@ -194,7 +201,7 @@ def brief(data, handoff):
             source = "Reviewer" if reviewed else "Detector"
             name = LABELS.get(kind, kind.replace("_", " "))
             when = f"Samples starting at {start}" if "intervals" in row else f"{start} to {end}"
-            lines.append(f"{when} seconds. {name}. {source} — {status}. {note}".strip())
+            lines.append(f"{when} seconds. {name.capitalize()}. {source} — {status}. {note}".strip())
         else:
             source = "审片人复核" if reviewed else "程序检测"
             name = NAMES.get(kind, kind)
@@ -205,7 +212,7 @@ def brief(data, handoff):
                         for f in fresh)]
     if extra:
         times = ", ".join(f"{a:g}" for a, b in extra[:5])
-        lines.append(f"{len(extra)} other picture changes to check. Start times in seconds include {times}."
+        lines.append(f"{counted(len(extra), 'other picture change')} to check. Start times in seconds include {times}."
                      if en else f"另有 {len(extra)} 段画面变化，需判断是否有意。起点包括 {times} 秒。")
     sound = data["audio"]
     states = {"absent": "Neither cut has sound.", "added": "Soundtrack added.",
@@ -226,23 +233,30 @@ def brief(data, handoff):
     if events:
         times = ", ".join(f"{e.get('new_segment', e['segment'])[0]:.3f}"
                           for e in sorted(events, key=lambda e: e["segment"][0])[:5])
-        lines.append(f"{len(events)} audio differences. New start times include {times} seconds." if en
-                     else f"共 {len(events)} 处声音差异，新版起点包括 {times} 秒。")
+        if en:
+            lines.append(f"1 audio difference at {times} seconds in {after}." if len(events) == 1 else
+                         f"{len(events)} audio differences. Start times in {after} include {times} seconds.")
+        else:
+            lines.append(f"共 {len(events)} 处声音差异，{after} 中的起点包括 {times} 秒。")
     if handoff["unmapped"]:
         n = len(handoff["unmapped"])
-        lines.append(f"Re-anchor {n} issues before comparing again." if en else
+        lines.append(f"Re-anchor {counted(n, 'issue')} before comparing again." if en else
                      f"有 {n} 条无法定位到新版，请先核对时间。")
     if not data["same_timeline"]:
         lines.append("Timelines differ. Check the shot positions." if en else "时间线不同，请核对镜头位置。")
     if "reviewer" in data:
         n = len(data["reviewer"]["seen"])
         m = len(data["reviewer"]["heard"])
-        lines.append(f"Reviewed {n} images and {m} audio excerpts." if en else
+        lines.append(f"Reviewed {counted(n, 'image')} and {counted(m, 'audio excerpt')}." if en else
                      f"复核记录包括 {n} 张图和 {m} 段声音。")
         if n > data["viewing"]["primary"]:
             lines.append("Image allowance exceeded." if en else "已超过本次看图上限。")
     lines.append("This comparison does not approve delivery." if en else "本次对照只核对修改情况，未作整片交付判断。")
     return "\n\n".join(lines)+"\n"
+
+
+def counted(n, noun):
+    return f"{n} {noun}" + ("" if n == 1 else "s")
 
 
 def images(item, grid):
@@ -324,7 +338,8 @@ def markdown(data):
     issues, changes, sound = data["findings"], data["changes"], data["audio"]
     lines = [
         "# 逐版对照", "",
-        f"旧版 {old['sha256'][:8]}，{old['frame_count']} 帧。新版 {new['sha256'][:8]}，{new['frame_count']} 帧。", "",
+        f"{plain(old['file'])} {old['sha256'][:8]}，{old['frame_count']} 帧。"
+        f"{plain(new['file'])} {new['sha256'][:8]}，{new['frame_count']} 帧。", "",
         f"按播放时间就近比较 {span(data['common_segment'])}内的画面。未自动追踪重剪、变速或换序。"
         "亮度和局部差值以 0 到 255 为尺度。动作是否自然、声音是否合拍还需审片。", "",
     ]

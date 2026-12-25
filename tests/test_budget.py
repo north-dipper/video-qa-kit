@@ -249,3 +249,9 @@ class BudgetTests(unittest.TestCase):
         spent = budget.comparison(budget.policy("quick", 2), issues, changes, ["a.png", "b.png"])
         self.assertEqual(spent["next"], [])
         self.assertEqual(spent["deferred"], 2)
+
+    def test_supplement_does_not_hide_another_issue_on_the_same_frame(self):
+        fixed = dict(status="fixed", evidence=["pair.png"], review_evidence=["sheet.png"])
+        other = dict(status="unconfirmed", evidence=["pair.png"])
+        q = budget.comparison(budget.policy("quick", 2), [fixed, other], [], ["sheet.png"])
+        self.assertEqual(q["next"], [dict(path="pair.png", reason="issue")])

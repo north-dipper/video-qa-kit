@@ -121,10 +121,10 @@ vqa skill --out "$HOME/.claude/skills/video-review"
 vqa focus cut.mp4 --work out
 vqa queue out
 vqa report out
-vqa diff cut.mp4 revised.mp4 --issues out/final/report.json --out comparison
+vqa diff cut.mp4 revised.mp4 --issues out --out comparison
 ```
 
-分享时保留整个 `out/final/`，里面包含被引用的画面和声音。只需听结论，可以单独带走 `brief.txt`。程序不会自动删除工作目录或修改原片。
+分享时保留本次命令打印的整个报告目录，里面包含被引用的画面和声音。首次默认导出到 `out/final/`，补登记后再运行会写入 `out/final-2/`，依次递增。只需听结论，可以单独带走 `brief.txt`。程序不会自动删除工作目录或修改原片。
 
 体检没抓到的问题也能登记。单片报告导出前，用 `vqa record out --source human --type visual --subject 字幕 --frames 24 --action fix --reason "最后一个字被切掉" --seen first/sheet-001.png --evidence first/sheet-001.png`，替换成实际看过的证据。已有疑点可加 `--target suspect:s1 spot:1` 一起处理。明确同意交付才用 `vqa record out --approve`。
 
@@ -133,10 +133,10 @@ vqa diff cut.mp4 revised.mp4 --issues out/final/report.json --out comparison
 ```sh
 vqa record comparison --source human --issue issue:1 --verdict fixed --reason "新版字幕末字已完整" --seen pair-00000024-00000024.png --evidence pair-00000024-00000024.png
 vqa report comparison
-vqa diff revised.mp4 third.mp4 --issues comparison/final/issues.json --out next
+vqa diff revised.mp4 third.mp4 --issues comparison --out next
 ```
 
-没登记复核时就用 `comparison/issues.json`。清单和修订版文件绑定，自动带上未结项和新增检测提示，已修复和已排除的项留在旧报告里。看[三版接力](docs/diff-plan.md#三版接力)了解分配看图名额、音频举证和重新定位。
+直接传工作目录读取最新记录。指定导出的 `issues.json` 可重放那一次的快照。清单和修订版文件绑定，自动带上未结项和新增检测提示，已修复和已排除的项留在旧报告里。多帧问题可以用一张连续帧拼图复核。看[三版接力](docs/diff-plan.md#三版接力)了解补图和举证。
 
 ## 范围和验证
 

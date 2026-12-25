@@ -18,7 +18,7 @@ python -m vqa frames cut.mp4 --plan out/plan.json --part detail --sheet 4 --no-s
 
 纯视觉审片时，两遍都给 `plan` 加 `--visual-only`。这样不会提取声音候选，单独的 `probe` 仍可检查声音。音画一起审时沿用默认行为。
 
-第一遍看完，把疑点存成 JSON 数组，例如 `[{"id":"s1","frames":[24,48],"search":[24,48]}]`。也可用带 `sha256` 和 `suspects` 数组的对象绑定原片。每个编号唯一，帧号均须来自本次概览。对消失或遮挡，可选的 `search` 给出已引用的两个端点，按先中点再两侧四分点的顺序在其间抽查。跨切镜的端点先分开判断。区间抽查不能证明中途一直没变化。
+第一遍看完，把疑点存成 `{"suspects":[{"id":"s1","frames":[24,48],"search":[24,48]}]}`。可在顶层补 `sha256` 绑定原片。旧版裸数组仍可读。每个编号唯一，帧号均须来自本次概览。对消失或遮挡，可选的 `search` 给出已引用的两个端点，按先中点再两侧四分点的顺序在其间抽查。跨切镜的端点先分开判断。区间抽查不能证明中途一直没变化。
 
 ```sh
 python -m vqa plan cut.mp4 --visual-only --budget 144 --timeline actions.json --suspects suspects-1.json --out out/plan2.json
@@ -91,10 +91,10 @@ python -m vqa diff old.mp4 new.mp4 --issues out/before/findings.json --out out/c
 
 ## 三版接力
 
-假设首审、两次对照总共最多 20 张图，可先给首审 10 张，每轮对照 5 张。三次工作目录独立计数，余量由审片人分配。首版用已经导出的 `out/final/report.json`。只做体检时也可传首版的 `out/report.json`。
+假设首审、两次对照总共最多 20 张图，可先给首审 10 张，每轮对照 5 张。三次工作目录独立计数，余量由审片人分配。直接传前一轮工作目录，程序会读取其中的 `review.json`。补登记后即使还没再次导出报告，最新判断也会生效。
 
 ```sh
-vqa diff v1.mp4 v2.mp4 --issues out/final/report.json --max-images 5 --out d12
+vqa diff v1.mp4 v2.mp4 --issues out --max-images 5 --out d12
 vqa queue d12 --limit 2
 ```
 
@@ -103,12 +103,23 @@ vqa queue d12 --limit 2
 ```sh
 vqa record d12 --source human --issue issue:1 --verdict fixed --reason "修订版末字已完整" --seen pair-00000024-00000024.png --evidence pair-00000024-00000024.png
 vqa report d12
-vqa diff v2.mp4 v3.mp4 --issues d12/final/issues.json --max-images 5 --out d23
+vqa diff v2.mp4 v3.mp4 --issues d12 --max-images 5 --out d23
 ```
 
-旧问题用 `issue:1` 等编号，已修复用 fixed，仍有问题用 present，需要再查用 unconfirmed，有反证才用 dismissed。新增候选只可用后三项。每条判断引用该条全部对照文件。证据不足时保留待核，不用猜。机器初判保留在 `automatic`，审片人结论进入最终简报。对照不批准整片交付。
+旧问题用 `issue:1` 等编号，已修复用 fixed，仍有问题用 present，需要再查用 unconfirmed，有反证才用 dismissed。新增候选只可用后三项。每条判断应覆盖该条全部对照点。证据不足时保留待核。机器初判保留在 `automatic`，审片人结论进入最终简报。对照不批准整片交付。
 
-无复核记录时直接传 `d12/issues.json`。有记录时先运行 report，再传 `d12/final/issues.json`。两份清单都绑定第二版的文件摘要，只向下传待处理项，不复活已修复或已排除项。`diff.json` 保留历史证据，不能当下一版清单。剪短后没有对应时间的条目列在 `unmapped`，须先在新版重新定位。画面帧率改变时按时间保留连续区间，不照搬帧号。
+例如连续黑场占第 43 至 48 帧，六张图超过剩余名额，可以连前后帧一起取出。
+
+```sh
+vqa frames v2.mp4 --frames 42-49 --sheet 4 --no-stills --out d12/extra/check
+vqa queue d12 --limit 1
+vqa record d12 --source human --seen extra/check/sheet-001.png --issue issue:1 --verdict fixed --reason "v2.mp4 六帧均有正常画面" --evidence extra/check/sheet-001.png
+vqa report d12
+```
+
+看过再登记。每张拼图计一张。程序已能判断的画面问题和新增候选可用修订版整幅帧举证。程序无法判定的内容问题，要分别从两版取图放入不同子目录，或直接看原对照图。保留补图的 index.json 和原文件。程序核对片源摘要、图片摘要、帧号和时间。手工截图或裁切图不能代替整幅画面对照。
+
+默认按 final、final-2 等目录另存报告。重放特定一次导出才传对应的 `issues.json`。清单绑定第二版的文件摘要，只向下传待处理项。`diff.json` 保留历史证据，不能当下一版清单。剪短后没有对应时间的条目列在 `unmapped`，须先在新版重新定位。画面帧率改变时按时间保留连续区间，不照搬帧号。
 
 ## 区分轻声改动、整体偏移和重新压缩
 

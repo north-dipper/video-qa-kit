@@ -1,5 +1,6 @@
 """English copy for built-in measurements. Never translate reviewer-supplied prose."""
 LABELS = dict(decode="full decode", frame_count="frame count", timestamps="timestamps",
+              unexpected_insert="unexpected footage",
               timestamp_order="out-of-order timestamp", timestamp_gap="timestamp gap",
               duplicate_frame="duplicate frames", dropped_frame="missing frames",
               freeze="freeze", black_frames="black frames", flash_frame="white flash",
@@ -47,7 +48,7 @@ def summary(data):
     if "reviewer" not in data:
         return "Technical scan complete", "No alerts. Visual content still needs review."
     if not data["approval_blockers"]:
-        return "No fixes requested", "Review complete within the recorded scope. Delivery approval is pending."
+        return "No fixes requested", "Only your approval is pending."
     return "Review incomplete", "Check outstanding items and reviewer approval."
 
 

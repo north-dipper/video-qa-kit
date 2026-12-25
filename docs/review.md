@@ -98,7 +98,7 @@ vqa frames cut.mp4 --from 1 --to 2 --no-stills --clip --slow 4 --audio --out out
 vqa report out
 ```
 
-结果默认在 `out/final/`。重做时用 `--out out/final-2`。也可指定 `--review 文件`。如果手边只有早先的 `vqa probe` 输出，可用 `vqa report 体检目录`。不要在同一工作目录混放多个来源。
+结果默认在 `out/final/`，再次运行自动另存到 final-2、final-3 等目录，命令会打印新路径。也可指定 `--review 文件`。如果手边只有早先的 `vqa probe` 输出，可用 `vqa report 体检目录`。不要在同一工作目录混放多个来源。
 
 - `brief.txt` 适合读屏，先列影响交付的确认条目和时间，再列保留意见与范围。
 - `report.html` 和 `report.md` 可逐条定位到证据。要保持链接有效，分享时请带上整个最终目录。
@@ -109,7 +109,7 @@ vqa report out
 收到新版后，把上一次报告当作问题单输入。
 
 ```sh
-vqa diff cut.mp4 revised.mp4 --issues out/final/report.json --out comparison
+vqa diff cut.mp4 revised.mp4 --issues out --out comparison
 ```
 
 先看 `comparison/queue.json`。对照图按旧问题和原范围之外的变化交替排入，同一文件只列一次。用 `--mode` 和 `--max-images` 指定这次对照的名额。这里只列初审用图，不自动派发独立复核。完整对照仍保存在 `diff.json` 和 `report.md`，声音和未排到的变化要另行确认。

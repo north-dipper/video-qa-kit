@@ -10,7 +10,8 @@ from .budget import NAMES
 from .probe import LABELS, luma
 from .records import ranges
 
-TYPES = {**LABELS, "timestamp_gap": "时间间隔异常", "timestamp_order": "时间戳顺序异常"}
+TYPES = {**LABELS, "timestamp_gap": "时间间隔异常", "timestamp_order": "时间戳顺序异常",
+         "unexpected_insert": "无关画面或占位素材"}
 STATUS = {"present": "已确认", "unconfirmed": "证据不足", "pending": "待复核"}
 PRIORITY = {"high": "优先看", "normal": "建议看", "low": "可后看"}
 
@@ -99,7 +100,7 @@ def summary(data):
     if "reviewer" not in data:
         return "体检完成，内容待审", "程序没有筛出异常候选。画面内容与动作仍需检查。"
     if not data["approval_blockers"]:
-        return "未发现需改项", "已完成记录范围内的复核，尚未确认交付。"
+        return "未发现需改项", "记录范围内的复核已完成，交付只差您点头。"
     return "还需复核", "请核对未查的部分和疑点去向。审片人还没有确认交付。"
 
 
@@ -170,6 +171,40 @@ def checks(data, key):
     return sep.join(s.rstrip("。") for s in items) or "无记录"
 
 
+def spoken_groups(data):
+    """Group only identical judgements after removing a matching frame prefix."""
+    groups = {}
+    for item in ordered(data):
+        reason = clean(item["reason"])
+        frames = item.get("frames", [])
+        if len(frames) == 1:
+            n = frames[0]
+            reason = re.sub(rf"^(?:第\s*{n}\s*帧|Frame\s+{n}\b)[，,:：\s]*",
+                            "", reason, flags=re.I) or reason
+        key = tuple(item.get(k) for k in ("type", "subject", "status", "action", "priority",
+                                           "confidence", "source"))
+        groups.setdefault((key, reason), []).append(item)
+    for (_, reason), items in groups.items():
+        yield items, reason if len(items) > 1 else clean(items[0]["reason"])
+
+
+def spoken_dismissals(data, en):
+    candidates = {row["id"]: row for row in data["detector"]["candidates"]}
+    leads = {row["id"]: row for row in data["suspects"]}
+    for item in data["dismissed"]:
+        key, why = item["target"], clean(item["reason"])
+        if key in candidates:
+            row = candidates[key]
+            at = fmt(row["segment"][0])
+            if en:
+                what = f"{english.LABELS.get(row['type'], row['type'])} at {at} seconds"
+            else:
+                what = f"{at} 秒的{TYPES.get(row['type'], row['type'])}"
+        else:
+            what = clean(leads[key]["observation"])
+        yield f"Dismissed — {what}. {why}" if en else f"已排除 {what}。{why}"
+
+
 def brief(data):
     """Plain text for screen readers. No URLs, syntax or file hashes."""
     en = data.get("lang") == "en"
@@ -177,16 +212,24 @@ def brief(data):
     lines = [f"{clean(data['file'])}. {title}." if en else f"{clean(data['file'])}。{title}。"]
     if not data["findings"] and not any(s["outcome"] == "pending" for s in data["suspects"]):
         lines.append(clean(lead))
-    for item in ordered(data):
+    for items, reason in spoken_groups(data):
+        item = items[0]
         fix = item.get("action") == "fix"
-        start, end = item["segment"]
+        start, end = map(fmt, item["segment"])
+        if len(items) > 1:
+            times = (", " if en else "、").join(fmt(i["segment"][0]) for i in items)
+            name = item.get("subject") or (english.LABELS if en else TYPES).get(item["type"], item["type"])
+            when = (f"{len(items)} occurrences of {name} starting at {times} seconds" if en else
+                    f"{name}共 {len(items)} 处，起点为 {times} 秒")
+        else:
+            when = f"{start} to {end} seconds" if en else f"{start} 至 {end} 秒"
         if en:
             status = "Needs changes" if fix else english.STATUS[item["status"]]
-            lines.append(f"{english.PRIORITY[item['priority']]}. {fmt(start)} to {fmt(end)} seconds. "
-                         f"{status}. {clean(item['reason'])}")
+            lines.append(f"{english.PRIORITY[item['priority']]}. {when}. {status}. {reason}")
         else:
             status = "需要修改" if fix else "已确认，需定夺" if item["status"] == "present" else STATUS[item["status"]]
-            lines.append(f"{PRIORITY[item['priority']]}。{fmt(start)} 至 {fmt(end)} 秒，{status}。{clean(item['reason'])}")
+            lines.append(f"{PRIORITY[item['priority']]}。{when}，{status}。{reason}")
+    lines.extend(spoken_dismissals(data, en))
     for item in data["suspects"]:
         if item["outcome"] == "pending":
             lines.append(("Check again. " if en else "还要查。") + clean(item["observation"]))
@@ -196,9 +239,6 @@ def brief(data):
     if absent not in ("无记录", "None"):
         lines.append("Not verified — " + absent + "." if en else "尚未查完的项目包括" + absent + "。")
     lines.extend(coverage(data))
-    if data["dismissed"]:
-        lines.append(f"Dismissed {len(data['dismissed'])} items. See report for evidence." if en else
-                     f"另有 {len(data['dismissed'])} 条已排除，依据见完整报告。")
     return "\n\n".join(lines)+"\n"
 
 

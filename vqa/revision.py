@@ -4,7 +4,7 @@ import shutil
 
 from . import budget, diff_report, english, probe
 from .media import fingerprint, write_json
-from .records import array, load_object, local, require_hash, text
+from .records import array, load_object, local, numbers, require_hash, seconds, text
 
 MEDIA = re.compile(r"pair-\d{8,}-\d{8,}\.png|(?:old|new)-(?:issue|audio_change|audio_candidate|mix_change)-\d{4,}\.wav")
 
@@ -15,6 +15,32 @@ def rows(data):
             yield f"{prefix}:{i}", row
 
 
+def current_issues(root):
+    """Read live receipts, never guess which previously exported folder is current."""
+    path = local(root, "review.json")
+    receipt = load_object(path) if path.exists() else None
+    if local(root, "diff.json").exists():
+        return carry(load(root, receipt))
+    from .records import Packet
+    from .report import compose
+    return compose(Packet(root), receipt)
+
+
+def anchor_versions(reason, data):
+    """Make relative wording durable when a second cut becomes the next original."""
+    def name(match):
+        side = "old" if match[0].lower().startswith(("旧版", "old")) else "new"
+        file = data[side]["file"]
+        if data["old"]["file"] == data["new"]["file"]:
+            if match[0].endswith("版"):
+                file += "（当次对照的前一份）" if side == "old" else "（当次对照的后一份）"
+            else:
+                file += f" ({side} in that comparison)"
+        return f"《{file}》" if match[0].endswith("版") else file
+
+    return re.sub(r"旧版|新版|\b(?:old|new) (?:version|cut)\b", name, reason, flags=re.IGNORECASE)
+
+
 def carry(data):
     """Use the new cut's coordinate system. Do not reset closed issues to pending."""
     new = data["new"]
@@ -23,7 +49,7 @@ def carry(data):
         if row["status"] in ("fixed", "dismissed"):
             continue
         current = key.startswith("new:")
-        reason = row["verdict"] if "automatic" in row else row["reason"]
+        reason = anchor_versions(row["verdict"], data) if "automatic" in row else row["reason"]
         target = dict(id=key, type=row["type"], reason=reason, segment=row["segment"])
         if "automatic" in row:
             target["source"] = row["source"]
@@ -45,7 +71,84 @@ def carry(data):
     return result
 
 
-def load(root, receipt):
+def extra_picture(root, name, data, indexes):
+    """Read one full-frame PNG or contact sheet exported by vqa frames."""
+    if not re.fullmatch(r"extra/[\w-][\w.-]*/(?:sheet|frame)-\d+\.png", name):
+        raise ValueError("Use extra/NAME/ with the PNG and index.json produced by vqa frames")
+    path = local(root, name)
+    index = path.with_name("index.json")
+    if index not in indexes:
+        packet = load_object(index)
+        frames = array(packet["frames"], "frames")
+        by_frame = {r["frame"]: r for r in frames}
+        if len(frames) != len(by_frame):
+            raise ValueError("Duplicate frame in extra image index")
+        indexes[index] = packet, by_frame, fingerprint(index)
+    packet, by_frame, index_digest = indexes[index]
+    cuts = [side for side in ("old", "new") if packet["sha256"] == data[side]["sha256"]]
+    if not cuts:
+        raise ValueError(f"Extra image belongs to neither cut: {name}")
+    video = data[cuts[0]]
+    digest = packet["hashes"].get(path.name)
+    if not path.is_file() or not digest or fingerprint(path) != digest:
+        raise ValueError(f"Extra image missing or changed: {name}")
+    with path.open("rb") as f:
+        if f.read(8) != b"\x89PNG\r\n\x1a\n":
+            raise ValueError("Expected a PNG in the frame index")
+    if path.name.startswith("sheet-"):
+        matches = [s for s in packet["sheets"] if s["file"] == path.name]
+        if len(matches) != 1:
+            raise ValueError(f"Unknown sheet: {name}")
+        ns = matches[0]["frames"]
+        crop = matches[0].get("crop")
+    else:
+        n = int(path.stem[6:])
+        ns = [n]
+        crop = None
+        if by_frame.get(n, {}).get("file") != path.name:
+            raise ValueError(f"Unknown frame: {name}")
+    numbers(ns, video["frame_count"])
+    if not ns or ns != sorted(set(ns)) or not set(ns) <= by_frame.keys():
+        raise ValueError(f"Invalid frame list: {name}")
+    full = [0, 0, video["width"], video["height"]]
+    if crop not in (None, full) or any(by_frame[n]["crop"] != full for n in ns):
+        raise ValueError("Use uncropped frames for a revision decision")
+    return dict(cuts=cuts, frames=ns, times=[seconds(by_frame[n]["time"]) for n in ns],
+                sha256=digest, index_sha256=index_digest)
+
+
+def covers(row, proof, extras, key):
+    """A confirmed measurement can be checked on the new cut alone.
+
+    For a semantic comparison keep evidence of both cuts. A time-aligned
+    pair covers both sides at once. Sound still requires both excerpts.
+    """
+    required = set(row["evidence"])
+    if not proof or not required or not set(proof) <= (required | extras.keys()):
+        return False
+    if not row["points"]:
+        return set(proof) == required
+    sides = ("new",) if key.startswith("new:") or row["status"] in ("fixed", "present") else ("old", "new")
+    covered = {"old": {}, "new": {}}
+    needed = {side: {pt[side + "_frame"] for pt in row["points"]} for side in covered}
+    for name in proof:
+        if name in extras:
+            image = extras[name]
+            if not any(needed[side].intersection(image["frames"]) for side in image["cuts"]):
+                return False
+            for side in image["cuts"]:
+                covered[side].update(zip(image["frames"], image["times"]))
+    for pt in row["points"]:
+        if pt["file"] in proof:
+            continue
+        for side in sides:
+            actual = covered[side].get(pt[side+"_frame"])
+            if actual is None or abs(actual - pt[side+"_time"]) > 1e-6:
+                return False
+    return True
+
+
+def load(root, receipt, *, recording=False):
     from .report import labels, source_name
     path = local(root, "diff.json")
     data = load_object(path)
@@ -74,6 +177,19 @@ def load(root, receipt):
     require_hash(receipt, fingerprint(path), "Comparison review")
     author = source_name(receipt)
     seen, heard = labels(receipt, "seen"), labels(receipt, "heard")
+    extras, indexes = {}, {}
+    pins = receipt.setdefault("extra_indexes", {})
+    for name in seen:
+        if name.startswith("extra/"):
+            image = extra_picture(root, name, data, indexes)
+            if recording and name not in pins:
+                pins[name] = image["index_sha256"]
+            if pins.get(name) != image["index_sha256"]:
+                raise ValueError(f"Extra image index changed or not recorded: {name}")
+            extras[name] = image
+            hashes[name] = image["sha256"]
+    if extras:
+        data["extra_images"] = extras
     for paths, ext in ((seen, ".png"), (heard, ".wav")):
         if any(k not in hashes or not k.endswith(ext) for k in paths):
             raise ValueError(f"Expected indexed {ext} evidence in this comparison")
@@ -85,8 +201,8 @@ def load(root, receipt):
         if row is None:
             raise ValueError(f"Unknown or already resolved comparison row: {key}")
         proof = labels(decision, "evidence")
-        if not proof or not set(proof) <= viewed or set(proof) != set(row["evidence"]):
-            raise ValueError(f"Cite and log this row's comparison evidence for {key}: " +
+        if not set(proof) <= viewed or not covers(row, proof, extras, key):
+            raise ValueError(f"Log and cite all comparison points for {key} using matching frame sheets or these files: " +
                              (", ".join(row["evidence"]) or "no matching evidence, inspect the cuts separately"))
         verdict = decision["verdict"]
         if verdict not in ("fixed", "present", "unconfirmed", "dismissed"):
@@ -101,6 +217,7 @@ def load(root, receipt):
             if row.get("partial_audio"):
                 raise ValueError("Cannot close a longer issue from a partial audio excerpt")
         row["automatic"] = dict(status=row["status"], verdict=row.get("verdict"))
+        row["review_evidence"] = proof
         row.update(source=author, status=verdict, verdict=text(decision["reason"], "review reason"))
     data["reviewer"] = dict(source=author, seen=seen, heard=heard)
     return data
@@ -112,13 +229,30 @@ def record(root, receipt, args):
             raise ValueError("Use --issue, --verdict, --reason and --evidence together")
         receipt["decisions"].append(dict(issue=args.issue, verdict=args.verdict,
                                          reason=args.reason, evidence=args.evidence))
-    load(root, receipt)
+    load(root, receipt, recording=True)
 
 
-def queue(data, limit=None):
+def queue(data, limit=None, root=None):
     seen = data.get("reviewer", {}).get("seen", [])
+    extras, indexes = [], {}
+    if root is not None and data["viewing"]["primary"] > len(seen) and local(root, "extra").is_dir():
+        for folder in sorted((root/"extra").iterdir()):
+            if not folder.is_dir() or folder.is_symlink():
+                continue
+            path = local(root, f"extra/{folder.name}/index.json")
+            if not path.exists():
+                continue
+            packet = load_object(path)
+            pages = packet.get("sheets") or packet["frames"]
+            for page in pages:
+                if not page.get("file"):
+                    continue
+                name = f"extra/{folder.name}/{page['file']}"
+                if name not in seen:
+                    extra_picture(root, name, data, indexes)
+                    extras.append(name)
     return budget.comparison(data["viewing"], data["findings"] + data["new_findings"],
-                             data["changes"], seen, limit)
+                             data["changes"], seen, limit, extras)
 
 
 def write(data, out):
@@ -150,7 +284,10 @@ def export(root, out, review, lang):
         diff_report.chinese_descriptions(data)
     if lang:
         data["lang"] = lang
-    for name in data["hashes"]:
-        shutil.copyfile(local(root, name), out / name)
+    for name, digest in data["hashes"].items():
+        dest = out / name
+        dest.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(local(root, name), dest)
+        if fingerprint(dest) != digest:
+            raise ValueError(f"Evidence changed during export: {name}")
     write(data, out)
-    print("Read brief.txt. Use issues.json for the next comparison.")

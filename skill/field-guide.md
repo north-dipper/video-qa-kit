@@ -93,7 +93,7 @@ vqa focus cut.mp4 --work out
 - `status`：画面上的异常看得清楚就写 `present`，只写看见的事实，不必说清它为什么出错。异常可以只持续一帧，须用前后帧核实，注明异常帧和上下文帧各自显示了什么。画面里有东西能解释它时（挡在前面的物体、看得见的运动模糊、镜头在动），先补证据：相邻帧、原尺寸局部、前后对照；补齐了再定，补不到或放大后仍看不清写 `unconfirmed`，注明还缺什么。被挡住的东西，等遮挡移开、它该在的位置重新看得清，连续几帧都找不到它，中间也看不到被拿走或移走的过程，就确认"消失"写 `present`，不用解释为什么。解释要指得出画面里的依据，"也许是风格""也许是故意的"不算：有剧本、提示词或制作说明就去核对，没有时看上下文。同镜头连续动作被孤立白帧打断且无设计线索，记 `present` 和 `fix`，注明有意可保留。直接比较闪白两侧的正常帧，程序会排除贴着闪白的切镜候选。镜头切换、连闪节奏等提示有意但仍需取舍，记 `present` 和 `decide`，继续审后面的镜头。说明与实帧吻合则用反证排除。
 - `out/suspects-1.json` 里的每条疑点，交卷时都要有去向：确认（写进 `present`）、保留待查（写进 `unconfirmed`），或者排除。排除必须写出具体反证，比如"第 312 帧球员的鞋底整块贴在草皮上，鞋尖没有陷进地面，前后两帧也一样"。看不清不是反证：看不清就保留待查，不能当作已经排除。排除要回答原来那条疑点本身：疑点是"某样东西突然变了样"，查明是另一样东西挡在前面，还要接着看那样东西从哪来、到哪去，来路去路说不通，照样是问题。同一镜头里前后都一样，也不是反证：整段一直如此只说明它不是一闪而过，要排除还得说明它为什么合理。
 - `confidence` 只用 `high`、`medium`、`low`。
-- `type` 用问题单里给的类型名，问题单里没有的自己起一个短英文名。
+- `type` 用 `vqa record --help` 列出的类型。无关镜头、占位素材用 `unexpected_insert`，其余没有专用名字的归入 `visual` 或 `audio`，用 subject 和 reason 说明具体发现。
 
 ### 6. 声音
 
@@ -107,8 +107,8 @@ vqa focus cut.mp4 --work out
 下面两条按材料选一条。有两版同起点的无损终混时用第二条。
 
 ```sh
-vqa diff old.mp4 new.mp4 --issues out/final/report.json --out out/recheck
-vqa diff old.mp4 new.mp4 --issues out/final/report.json --mixes old.wav new.wav --out out/recheck
+vqa diff old.mp4 new.mp4 --issues out --out out/recheck
+vqa diff old.mp4 new.mp4 --issues out --mixes old.wav new.wav --out out/recheck
 ```
 
 - 先看 `out/recheck/queue.json` 列出的图，未排到且没看完的疑点要保留。每条旧问题，在新版同一位置按原来的问题单复查。画面变了不等于修好了，只有亲眼确认那处错不见了才写 `fixed`。
@@ -121,14 +121,14 @@ vqa diff old.mp4 new.mp4 --issues out/final/report.json --mixes old.wav new.wav 
 
 ## 交卷
 
-完成检查后运行 `vqa report out`。读回 `out/final/report.json`，核对每条结论和证据。交付 `out/final/` 整个文件夹，其中 `brief.txt` 适合读屏，另有离线网页、Markdown 和结构化报告。按以下顺序向做片人汇报。
+完成检查后运行 `vqa report out`。读回本次输出目录里的 `report.json`，核对每条结论和证据。交付这个文件夹，其中 `brief.txt` 适合读屏，另有离线网页、Markdown 和结构化报告。按以下顺序向做片人汇报。
 
 1. 结论：能交 / 要改 / 说不准。异常成立和要不要改是两个问题，分开写。"要改"列出会影响交付的 `present` 条目；确认存在、但可能是有意的，或者影响大小要看它在画面里起什么作用的，列进"说不准"，写清要谁定什么。"说不准"还放审美取舍这类需要人拿主意的事。
 2. 查了什么、没查什么（`checked` / `unchecked`），没听声音、没看某一段都要写。
 3. 初审疑点去向表：每条疑点一行，写确认、待查或排除，排除的附反证。
 4. 花了多少：打开了多少张图、离上限还剩多少，放大几次、慢放几段、用了多长时间。
 
-根目录的 `out/report.json` 只是初始体检。最终结论以 `out/final/report.json` 为准。若没有亲自看图或听声音，明确说明缺少的能力，别代签。
+根目录的 `out/report.json` 只是初始体检。最终结论以最近一次成功导出的报告为准。已获交付决定权并满足全部检查条件时，按 [SKILL.md](SKILL.md) 的批准步骤以自己的身份交付。若没有亲自看图或听声音，明确说明缺少的能力，别代签。
 
 ## 两种片子各自怎么配合
 

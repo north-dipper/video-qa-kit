@@ -115,7 +115,7 @@ def parser():
         if name == "report":
             cmd.add_argument("work", type=Path, help="Review, probe or diff workspace")
             cmd.add_argument("--review", type=Path, help="Reviewer JSON (default: WORK/review.json if present)")
-            cmd.add_argument("--out", type=Path, help="New or empty directory (default: WORK/final)")
+            cmd.add_argument("--out", type=Path, help="New or empty directory (default: WORK/final, then final-2, final-3, ...)")
             cmd.add_argument("--require-ready", action="store_true",
                              help="Save the report, then exit 3 unless explicitly approved")
             continue
@@ -140,7 +140,7 @@ def parser():
         elif name == "diff":
             cmd.add_argument("new", type=Path)
             cmd.add_argument("--issues", type=Path,
-                             help='Old report.json, previous comparison issues.json, or a JSON list like '
+                             help='Previous workspace directory (latest review), saved report.json or issues.json, or a JSON list like '
                                   '[{"type":"black_frames","segment":[1,1.25]}]. Use frame (zero-based), '
                                   'frames, time or segment (seconds, end exclusive). Types: ' + ", ".join(issues.TYPES))
             cmd.add_argument("--mixes", nargs=2, type=Path, metavar=("OLD", "NEW"),
@@ -187,7 +187,15 @@ def main():
         if args.run in (workspace.focus, report.run):
             if not args.work.is_dir():
                 raise ValueError("Expected an existing --work directory")
-            args.out = args.work / "second" if args.run is workspace.focus else args.out or args.work / "final"
+            if args.run is workspace.focus:
+                args.out = args.work / "second"
+            elif args.out is None:
+                args.out = args.work / "final"
+                edition = 1
+                while args.out.is_symlink() or (args.out.exists() and
+                                                (not args.out.is_dir() or any(args.out.iterdir()))):
+                    edition += 1
+                    args.out = args.work / f"final-{edition}"
         if args.out.is_symlink():
             raise ValueError("Choose a regular --out path, not a symbolic link")
         out = args.out.resolve()
@@ -209,6 +217,10 @@ def main():
             for p in files:
                 p.rename(out / p.name)
         print(f"{out} ({size / 1048576:.2f} MiB)")
+        if args.run is report.run:
+            print(f"Read {out / 'brief.txt'}")
+            if (out / "issues.json").is_file():
+                print(f"Snapshot: {out / 'issues.json'}. For the next edit use --issues \"{args.work}\".")
         return status or 0
     except (KeyError, TypeError, AttributeError, IndexError, OverflowError) as exc:
         print(f"vqa: malformed data or missing field: {exc}", file=sys.stderr)
