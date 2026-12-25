@@ -353,13 +353,74 @@ class Workflow(unittest.TestCase):
         self.assertEqual(out["findings"], [])
         self.assertEqual(out["decision"], "review")
 
+    def test_cli_content_finding_and_missing_frame_hint(self):
+        w = self.work
+        first = self.report["overview"][0]
+        self.cli("record", w, "--source", "ai:test", "--seen", first)
+        original = (w/"review.json").read_bytes()
+        args = ("--type", "mirrored_segment", "--subject", "Logo", "--reason", "Reversed",
+                "--action", "fix", "--evidence", first)
+        error = self.cli("record", w, *args, "--frames", 30, code=1)
+        self.assertIn("frame 30", error.stderr)
+        self.assertIn("probe/frame-00000030.png", error.stderr)
+        self.cli("record", w, *args, "--frames", 24, "--status", "unconfirmed", code=1)
+        self.assertEqual((w/"review.json").read_bytes(), original)
+        self.cli("record", w, *args, "--frames", 24, 48, "--confidence", "high")
+        self.cli("report", w)
+        item = read(w/"final/report.json")["findings"][0]
+        self.assertEqual(item["type"], "mirrored_segment")
+        self.assertEqual(item["frames"], [24, 48])
+        self.assertEqual(item["segment"], [1, 49/24])
+        self.assertEqual(item["addresses"], [])
+        self.assertEqual(item["confidence"], "high")
+
+    def test_cli_suspect_resolution_and_explicit_approval(self):
+        w = self.work
+        write(w/"suspects-1.json", [dict(id="one", frames=[24]), dict(id="two", frames=[24])])
+        self.cli("focus", self.flash, "--work", w)
+        page = "second/context-001-001.png"
+        self.cli("record", w, "--source", "human", "--seen", page, *self.report["overview"],
+                 "--target", "suspect:one", "suspect:two", "--action", "dismiss",
+                 "--reason", "Same object", "--evidence", page, "--checked", "visual_semantics")
+        self.cli("record", w, "--approve", code=1)
+        self.cli("record", w, "--probe", "probe:1", "--action", "dismiss",
+                 "--reason", "Scripted flash", "--seen", *self.proof, "--evidence", *self.proof)
+        self.cli("report", w, "--require-ready", code=3)
+        self.assertIn("未发现需改项", (w/"final/brief.txt").read_text(encoding="utf-8"))
+        self.assertIn("逐帧平均亮度", (w/"final/report.html").read_text(encoding="utf-8"))
+        self.cli("record", w, "--approve")
+        self.cli("report", w, "--out", w/"approved", "--require-ready")
+        self.assertTrue(read(w/"approved/report.json")["reviewer"]["approve"])
+        self.cli("record", w, "--checked", "visual_semantics", code=1)
+
+    def test_audio_comparison_needs_both_actual_listens(self):
+        demo = self.work/"sound-demo"
+        self.cli("demo", "--out", demo, "--lang", "en")
+        w = demo/"comparison"
+        item = read(w/"diff.json")["findings"][1]
+        old, new = item["evidence"]
+        args = ("--source", "human", "--issue", "issue:2", "--verdict", "fixed",
+                "--reason", "Waves continue", "--evidence", old, new)
+        self.cli("record", w, *args, "--heard", old, code=1)
+        self.assertFalse((w/"review.json").exists())
+        self.cli("record", w, *args, "--heard", old, new)
+        self.cli("report", w)
+        self.assertEqual(read(w/"final/issues.json")["issues"], [])
+        self.assertIn("Waves continue", (w/"final/brief.txt").read_text(encoding="utf-8"))
+        self.assertTrue((w/"final"/old).is_file())
+        self.assertNotRegex((w/"final/diff.json").read_text(encoding="utf-8"), r"[\u4e00-\u9fff]")
+        self.cli("report", w, "--lang", "zh", "--out", w/"translated")
+        spoken = (w/"translated/brief.txt").read_text(encoding="utf-8")
+        self.assertIn("审片人复核，已修复。Waves continue", spoken)
+
     def test_english_and_silent_demo(self):
         out = self.work/"english"
         self.cli("demo", "--out", out, "--lang", "en", "--silent")
         self.assertFalse(read(out/"report.json")["video"]["has_audio"])
         self.assertEqual(read(out/"comparison/diff.json")["audio"]["state"], "absent")
         self.assertIn('lang="en"', (out/"report.html").read_text(encoding="utf-8"))
-        for name in ["report.md", "report.html", "brief.txt", "probe/report.md", "comparison/report.md"]:
+        for name in ["report.md", "report.html", "brief.txt", "probe/report.md", "comparison/report.md",
+                     "comparison/brief.txt", "comparison/issues.json"]:
             self.assertNotRegex((out/name).read_text(encoding="utf-8"), r"[\u4e00-\u9fff]")
         self.assert_portable(out)
 

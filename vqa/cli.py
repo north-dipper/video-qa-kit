@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-from . import __version__, budget, demo, diff, frames, plan, probe, report, workspace
+from . import __version__, budget, demo, diff, frames, issues, plan, probe, report, workspace
 from .media import FFmpeg
 
 
@@ -53,7 +53,7 @@ def parser():
         ("review", workspace.review, "Start here: scan a cut, label overview frames and write an offline report"),
         ("focus", workspace.focus, "Collect detail frames and context for a review"),
         ("queue", budget.queue, "List the next pictures within the viewing allowance, without sending them"),
-        ("record", report.record, "Record actual views or a judgement on one detector event"),
+        ("record", report.record, "Log evidence, a new finding, or a decision in a review or diff workspace"),
         ("peer", budget.peer, "Prepare a pro review with neutral filenames and a separate file map"),
         ("report", report.run, "Merge measured and reviewed findings into HTML, Markdown and JSON"),
         ("demo", demo.run, "Compare a one-frame flash and a sound dropout with a clean cut"),
@@ -70,7 +70,20 @@ def parser():
             cmd.add_argument("--source", help="Required initially: human, engineering or ai:MODEL")
             for field in ("seen", "heard", "checked", "unchecked"):
                 cmd.add_argument("--"+field, nargs="+", default=[], help="Append actual "+field+" entries")
-            cmd.add_argument("--probe", help="Resolve one event, e.g. probe:1")
+            target = cmd.add_mutually_exclusive_group()
+            target.add_argument("--probe", help="Resolve one detector event, e.g. probe:1")
+            target.add_argument("--target", nargs="+", help="Related review IDs, e.g. suspect:s1 spot:1")
+            target.add_argument("--issue", help="Diff row ID, e.g. issue:1 or new:1")
+            cmd.add_argument("--verdict", choices=("fixed", "present", "unconfirmed", "dismissed"),
+                             help="Reviewer verdict for --issue in a diff workspace")
+            cmd.add_argument("--type", choices=issues.TYPES, help="Type of a new finding")
+            cmd.add_argument("--subject", help="What is affected, e.g. opening title")
+            cmd.add_argument("--frames", nargs="+", type=int, help="Observed frame numbers starting at zero")
+            cmd.add_argument("--segment", nargs=2, type=number, metavar=("START", "END"),
+                             help="Seconds, end exclusive. Defaults to the cited frames' playback interval")
+            cmd.add_argument("--status", choices=("present", "unconfirmed"), help="New finding status")
+            cmd.add_argument("--confidence", choices=("low", "medium", "high"))
+            cmd.add_argument("--approve", action="store_true", help="Explicitly approve a completed single-cut review")
             cmd.add_argument("--action", choices=("fix", "decide", "dismiss"))
             cmd.add_argument("--reason", help="Reviewer observation or counterevidence")
             cmd.add_argument("--evidence", nargs="+", help="Registered files already seen or heard")
@@ -83,7 +96,8 @@ def parser():
                              help="Image allowance: local 0, quick 8, standard 20, deep 40, pro 40 + 8")
             cmd.add_argument("--max-images", type=positive_int, help="Lower the image allowance, including peer")
         if name in ("queue", "peer"):
-            cmd.add_argument("work", type=Path, help="Existing review workspace")
+            cmd.add_argument("work", type=Path, help="Existing review or comparison" if name == "queue"
+                             else "Existing review workspace")
             cmd.add_argument("--review", type=Path, help="Partial viewing receipts (default: WORK/review.json)")
             if name == "queue":
                 cmd.add_argument("--limit", type=positive_int, help="Show at most this many next images")
@@ -99,7 +113,7 @@ def parser():
                 cmd.add_argument("--silent", action="store_true", help="Use the visual-only test clip")
             continue
         if name == "report":
-            cmd.add_argument("work", type=Path, help="Review workspace or probe directory")
+            cmd.add_argument("work", type=Path, help="Review, probe or diff workspace")
             cmd.add_argument("--review", type=Path, help="Reviewer JSON (default: WORK/review.json if present)")
             cmd.add_argument("--out", type=Path, help="New or empty directory (default: WORK/final)")
             cmd.add_argument("--require-ready", action="store_true",
@@ -125,7 +139,10 @@ def parser():
                 cmd.add_argument("--timeline", type=Path, help="Action list to use for the second pass")
         elif name == "diff":
             cmd.add_argument("new", type=Path)
-            cmd.add_argument("--issues", type=Path, help="Old report or JSON list of issues")
+            cmd.add_argument("--issues", type=Path,
+                             help='Old report.json, previous comparison issues.json, or a JSON list like '
+                                  '[{"type":"black_frames","segment":[1,1.25]}]. Use frame (zero-based), '
+                                  'frames, time or segment (seconds, end exclusive). Types: ' + ", ".join(issues.TYPES))
             cmd.add_argument("--mixes", nargs=2, type=Path, metavar=("OLD", "NEW"),
                              help="Also compare the two time-aligned lossless mixes at native precision")
         elif name == "plan":

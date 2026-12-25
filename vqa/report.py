@@ -4,6 +4,7 @@ import shutil
 from tempfile import TemporaryDirectory
 
 from . import budget, english, probe
+from .issues import SOUND, issue_type
 from .media import fingerprint, write_json
 from .records import Packet, array, gaps, load_object, local, numbers, ranges, require_hash, seconds, strings, text
 
@@ -145,8 +146,14 @@ class Review:
         proof = self.evidence(row)
         ns = sorted(set(numbers(row.get("frames", []), p.count)))
         supported = source_frames(p, proof)
-        if not set(ns) <= supported:
-            raise ValueError(f"Finding {i} cites frames missing from its evidence")
+        missing = sorted(set(ns) - supported)
+        if missing:
+            hints = []
+            for n in missing[:6]:
+                choices = [k for k, asset in p.assets.items() if n in asset["frames"]]
+                hints.append(f"frame {n}: " + (", ".join(choices[:3]) or "no indexed image"))
+            raise ValueError(f"Finding {i} cites frames missing from its evidence "
+                             f"({len(missing)} missing). " + "; ".join(hints))
         segment = array(row.get("segment"), "segment")
         if len(segment) != 2:
             raise ValueError("Use a [start, end] segment in seconds")
@@ -302,16 +309,82 @@ def compose(p, raw):
     return data
 
 
+def observation(p, data, args):
+    """Write the same structure consumed by Review, including grouped resolutions."""
+    if not (args.action and args.reason and args.evidence):
+        raise ValueError("Supply --action, --reason and --evidence for a finding or dismissal")
+    targets = [args.probe] if args.probe else args.target or []
+    if len(set(targets)) != len(targets):
+        raise ValueError("List each target once")
+    if args.action == "dismiss":
+        if not targets or any((args.type, args.subject, args.frames, args.segment, args.status, args.confidence)):
+            raise ValueError("Dismissal needs --probe or --target, without new finding fields")
+        for key in targets:
+            data.setdefault("dismissed", []).append(dict(target=key, reason=args.reason,
+                                                        evidence=args.evidence))
+        return
+    if args.probe:
+        if args.probe not in p.candidates or any((args.type, args.subject, args.frames, args.segment)):
+            raise ValueError("Use a valid --probe alone. Type, subject and timing come from the detector")
+        item = p.candidates[args.probe]
+        kind = item["type"]
+        segment = item["segment"]
+        if kind in SOUND or "neighbors" in item:
+            ns = []
+        else:
+            covered = source_frames(p, [key for key in args.evidence if key in p.assets])
+            ns = sorted(covered.intersection(item["frames"]))
+            if not ns:
+                raise ValueError("Evidence must show an affected frame")
+        titles = english.LABELS if p.probe.get("lang") == "en" else probe.LABELS
+        subject = titles.get(kind, kind)
+    else:
+        kind = issue_type(args.type, "Finding")
+        subject = text(args.subject, "--subject")
+        ns = numbers(args.frames or [], p.count)
+        segment = args.segment
+        if not segment:
+            if not ns:
+                raise ValueError("Give --frames or a --segment in seconds")
+            from .workspace import cached_scan
+            initial = load_object(local(p.root, "plan.json"))
+            require_hash(initial, p.digest, "First plan")
+            if "scan" not in initial:
+                raise ValueError("Supply --segment for a workspace without saved timestamps")
+            timeline, *_ = cached_scan(p.root, initial)
+            segment = [float(timeline.times[min(ns)]), timeline.stop(max(ns))]
+        if kind in SOUND and not any(k.endswith(".wav") for k in args.evidence):
+            raise ValueError("A sound finding requires a matching WAV excerpt")
+        if kind not in SOUND and not any(k.endswith((".mp4", ".png")) for k in args.evidence):
+            raise ValueError("A picture finding requires frame or clip evidence")
+        if any(key.startswith("probe:") for key in targets):
+            raise ValueError("Use --probe for detector events. --target accepts spot: and suspect: IDs")
+    data.setdefault("findings", []).append(dict(
+        type=kind, subject=subject, frames=ns, segment=segment, status=args.status or "present",
+        action=args.action, confidence=args.confidence or "medium", reason=args.reason,
+        addresses=targets, evidence=args.evidence))
+
+
 def record(args):
-    """Append explicit receipts. Never turn a recommendation into a viewing or approval."""
-    p = Packet(args.work)
-    cfg = budget.current(p)
-    if not cfg or not cfg["total"]:
-        raise ValueError("Use a guided review directory")
-    path = local(p.root, "review.json")
+    """Validate an append against the workspace before replacing the receipt."""
+    from . import revision
+    root = args.work.resolve(strict=True)
+    path = local(root, "review.json")
     original = fingerprint(path) if path.is_file() else None
-    data = load_object(path) if path.exists() else template(p.digest)
-    require_hash(data, p.digest, "Review")
+    comparison = local(root, "diff.json")
+    is_diff = comparison.exists()
+    if is_diff:
+        digest = fingerprint(comparison)
+        initial = dict(sha256=digest, decisions=[])
+    else:
+        p = Packet(root)
+        cfg = budget.current(p)
+        if not cfg or not cfg["total"]:
+            raise ValueError("Use a guided review directory")
+        digest = p.digest
+        initial = template(digest)
+    data = load_object(path) if path.exists() else initial
+    require_hash(data, digest, "Review")
     if data.get("approve"):
         raise ValueError("Cannot append to an approved review")
     if args.source:
@@ -322,38 +395,29 @@ def record(args):
         raise ValueError("Supply --source human, engineering or ai:MODEL on the first record")
     for field in ("seen", "heard", "checked", "unchecked"):
         data[field] = list(dict.fromkeys(labels(data, field) + getattr(args, field)))
-    if any((args.probe, args.action, args.reason, args.evidence)):
-        if (args.probe not in p.candidates or not args.action or not args.reason or not args.evidence):
-            raise ValueError("Use a valid --probe with --action, --reason and --evidence")
-        item = p.candidates[args.probe]
-        if args.action == "dismiss":
-            data.setdefault("dismissed", []).append(dict(target=args.probe, reason=args.reason,
-                                                        evidence=args.evidence))
-        else:
-            kind = item["type"]
-            if kind in (*probe.AUDIO, "av_offset"):
-                ns = []
-            elif "neighbors" in item:
-                # The absent presentation slot has no viewable frame number.
-                ns = []
-            else:
-                covered = source_frames(p, [key for key in args.evidence if key in p.assets])
-                ns = sorted(covered.intersection(item["frames"]))
-                if not ns:
-                    raise ValueError("Evidence must show an affected frame")
-            titles = english.LABELS if p.probe.get("lang") == "en" else probe.LABELS
-            data.setdefault("findings", []).append(dict(type=kind, subject=titles.get(kind, kind),
-                frames=ns, segment=item["segment"], status="present", action=args.action,
-                reason=args.reason, addresses=[args.probe], evidence=args.evidence))
-    # Apply the same evidence checks as a handwritten submission before committing.
-    compose(p, data)
-    with TemporaryDirectory(dir=p.root) as tmp:
+    single = any((args.probe, args.target, args.type, args.frames, args.subject, args.segment,
+                  args.action, args.confidence, args.status))
+    if is_diff:
+        if single or args.approve or args.checked or args.unchecked:
+            raise ValueError("For a diff use --issue, --verdict, --reason and --evidence")
+        revision.record(root, data, args)
+    else:
+        if args.issue or args.verdict:
+            raise ValueError("--issue and --verdict require a diff workspace")
+        if single or args.reason or args.evidence:
+            observation(p, data, args)
+        if args.approve:
+            data["approve"] = True
+        compose(p, data)
+    with TemporaryDirectory(dir=root) as tmp:
         dest = Path(tmp)/"review.json"
         write_json(dest, data)
         if path.is_symlink() or (fingerprint(path) if path.exists() else None) != original:
             raise ValueError("Review changed while recording. Read it again")
         dest.replace(path)
     print(f"Saved {len(data['seen'])} view(s) and {len(data['heard'])} listening receipt(s).")
+    if is_diff:
+        print("Run vqa report on this comparison to update the brief and next issue list in a new folder.")
     return 0
 
 
@@ -386,6 +450,11 @@ def run(ff, args, out):
         auto = local(args.work, "review.json")
         if auto.exists():
             review = auto
+    if local(args.work, "diff.json").exists():
+        from . import revision
+        if args.require_ready:
+            raise ValueError("A comparison cannot approve delivery. Use --require-ready on a single-cut review")
+        return revision.export(args.work, out, review, args.lang)
     data = export(args.work, out, review, args.lang)
     print(f"{data['decision']}: {len(data['findings'])} findings. Open report.html.")
     return 3 if args.require_ready and data["decision"] != "ready" else 0

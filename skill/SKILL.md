@@ -15,13 +15,22 @@ description: 审一条视频有没有瑕疵、新版有没有修好、几个候�
 
 ## 复核
 
-4. 再用 queue 分批看图，优先核对事件前后和局部突变。已能判断就不用开满名额。看不清再用 `vqa frames cut.mp4 --frames 47-49 --sheet 3 --no-stills --out out/extra/check1`，要看原尺寸才另取单帧。每批用 record 登记。有声片能听就听全片，确实听完才记 `--heard source`，问题音段另听另记。没看完、听不了的写入 `--unchecked`。
+4. 再用 queue 分批看图，优先核对事件前后和局部突变。单个疑点证据足够就停止给它补图。仍要看完整套概览，逐条查其余候选和动作。看不清再用 `vqa frames cut.mp4 --frames 47-49 --sheet 3 --no-stills --out out/extra/check1`，要看原尺寸才另取单帧。每批用 record 登记。有声片能听就听全片，确实听完才记 `--heard source`，问题音段另听另记。没看完、听不了的写入 `--unchecked`。
 5. 核对真实证据后，可用下例一次登记并处置程序候选。换成 queue 里的真实路径和编号。帧号、时间由程序填入。已登记的证据可省略 --seen，仍需 --evidence。
 
 ```sh
 vqa record out --seen second/event-001-001.png --probe probe:1 --action fix --evidence second/event-001-001.png --reason "前后同一镜头连续运动，中间孤立白帧，未见设计依据"
 ```
 
-同镜头内孤立白帧打断连续运动、无刻意效果线索，建议 fix，注明有意可保留。对比闪白前后的正常画面，不能凭切镜列表为空就断定同镜头。转场或节奏有依据但意图不明用 decide，继续查其余部分。创作说明和实帧吻合才可 dismiss。证据不足保留待查。不要自动修改原片。
+白闪或连续黑场都看前后正常帧。若打断同一镜头的连续动作、没有淡入淡出或刻意效果线索，建议 fix，注明有意可保留。若两侧镜头不同、转场有规律但意图不明，用 decide。另查是否整个画面左右翻转。切镜列表为空不能证明镜头相同，无声片不能推断对拍。创作说明和实帧吻合才可 dismiss。证据不够保留待查。不要自动修改原片。
 
-6. 实际检查画面后才用 `vqa record out --checked visual_semantics`。用 `vqa report out`，读 `out/final/brief.txt`，先说哪里要改，再说待定和漏查。新增内容问题、反证、独立复核和批准交付见[交卷格式](report-format.md)，只读需要的部分。改完用 `vqa diff cut.mp4 revised.mp4 --issues out/final/report.json --out changes`，复查旧问题和额外变化。变化不等于修好。多版合计预算先分配。
+6. 额外发现可用 `vqa record out --type visual --subject 杯子 --frames 24 25 --action decide --reason "杯把换边" --evidence second/sheet-001.png`。已关联的疑点加 `--target suspect:s1 spot:1`。证据先记入 seen。按实际画面换帧号和文件名，时间自动补齐。
+7. 实际检查画面后才用 `vqa record out --checked visual_semantics`。明确同意交付且检查完整才加 `--approve`。用 `vqa report out`，读 `out/final/brief.txt`，先说哪里要改，再说待定和漏查。反证、独立复核和批准条件见[交卷格式](report-format.md)。
+
+## 修改后复查
+
+三版共 20 张图时可先分 10、5、5，在首审和两次对照分别传 `--max-images`。先跑 `vqa diff v1.mp4 v2.mp4 --issues out/final/report.json --out changes`。读 `changes/brief.txt`，用 `vqa queue changes` 选图，按 report.md 的编号核对。像素变化不能证明修好。
+
+用 `vqa record changes --source ai:MODEL --seen pair-00000024-00000024.png --issue issue:1 --verdict fixed --reason "字幕已完整" --evidence pair-00000024-00000024.png` 登记实际复核。每条要引用该条全部对照证据，音频用 `--heard`。可选 fixed、present、unconfirmed、dismissed，新增候选 new:1 不能直接判 fixed。
+
+登记后跑 `vqa report changes`，读 `changes/final/brief.txt`。下一轮用 `vqa diff v2.mp4 v3.mp4 --issues changes/final/issues.json --out changes23`。没登记则用 `changes/issues.json`。不要手拼清单，不要把已修复的旧问题带回去。

@@ -126,6 +126,18 @@ vqa diff cut.mp4 revised.mp4 --issues out/final/report.json --out comparison
 
 分享时保留整个 `out/final/`，里面包含被引用的画面和声音。只需听结论，可以单独带走 `brief.txt`。程序不会自动删除工作目录或修改原片。
 
+体检没抓到的问题也能登记。单片报告导出前，用 `vqa record out --source human --type visual --subject 字幕 --frames 24 --action fix --reason "最后一个字被切掉" --seen first/sheet-001.png --evidence first/sheet-001.png`，替换成实际看过的证据。已有疑点可加 `--target suspect:s1 spot:1` 一起处理。明确同意交付才用 `vqa record out --approve`。
+
+两版对照先听 `comparison/brief.txt`，再用 `vqa queue comparison` 选图。按对照报告中的编号和实际证据记录复核结果。以下演示有第三版时怎样接着查。
+
+```sh
+vqa record comparison --source human --issue issue:1 --verdict fixed --reason "新版字幕末字已完整" --seen pair-00000024-00000024.png --evidence pair-00000024-00000024.png
+vqa report comparison
+vqa diff revised.mp4 third.mp4 --issues comparison/final/issues.json --out next
+```
+
+没登记复核时就用 `comparison/issues.json`。清单和修订版文件绑定，自动带上未结项和新增检测提示，已修复和已排除的项留在旧报告里。看[三版接力](docs/diff-plan.md#三版接力)了解分配看图名额、音频举证和重新定位。
+
 ## 范围和验证
 
 - 按解码显示顺序从第 0 帧开始编号。时间段含起点、不含终点。原片摘要用于区分同名剪辑。

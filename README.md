@@ -109,7 +109,26 @@ For pro mode, run `vqa peer out --out check` after focus. Only give the independ
 3. Run `vqa focus cut.mp4 --work out` and use `vqa queue out` again. Review the suggested details and watch for missing ranges before making claims about a whole interval.
 4. In `out/review.json`, keep the digest, supply a reviewer (`human`, `engineering` or `ai:<name>`), list the assets actually seen or heard, then record supported findings. See [the review example](skill/report-format.md). Skip this file for a detector-only report.
 5. Run `vqa report out`. The portable report is in `out/final/`. Share the directory only if the recipient may see and hear the included evidence. Review decisions are `review`, `fix`, or `ready`. With `--require-ready` an unapproved report is written and the command exits with code 3.
-6. After editing, run `vqa diff cut.mp4 revised.mp4 --issues out/final/report.json --out comparison`. Start with the unique image pairs in `comparison/queue.json`. The comparison matches presentation time. For retimed or reordered material, check correspondence yourself. A pixel difference alone does not establish a semantic fix.
+6. After editing, run `vqa diff cut.mp4 revised.mp4 --issues out/final/report.json --out comparison --lang en`. Read `comparison/brief.txt`, then use `vqa queue comparison` for image pairs. Check retimed and reordered shots yourself. A pixel difference alone cannot confirm a repair.
+
+### Log a finding and check another revision
+
+Use actual paths, frame numbers and observations. To add an issue the detector missed, run the first command in the single-cut workspace before exporting the report. Omit `--target` for an independent finding. Use `--type visual` or `--type audio` for other categories. Run `vqa record out --approve` only to explicitly approve delivery after completing the review.
+
+```sh
+vqa record out --source human --target suspect:s1 spot:1 --type motion_jump --subject "Cup" --frames 24 25 --action decide --reason "The cup switches hands" --seen second/spot-001-001.png --evidence second/spot-001-001.png
+vqa report out --lang en
+```
+
+In a comparison, `issue:1` refers to an old issue and `new:1` to a newly detected candidate. Cite all pairs for the row after viewing them. For sound, log both WAV files with `--heard`. A review can mark a row `present`, `unconfirmed` or `dismissed`, or mark an old issue `fixed`. The original measurement remains in the JSON. Use a new output folder if you have already exported a report.
+
+```sh
+vqa record comparison --source human --issue issue:1 --verdict fixed --reason "The last letter is visible again" --seen pair-00000024-00000024.png --evidence pair-00000024-00000024.png
+vqa report comparison
+vqa diff revised.mp4 third.mp4 --issues comparison/final/issues.json --out next --lang en
+```
+
+Use `comparison/issues.json` if you have no review receipts. The list is tied to the revised file and excludes fixed and dismissed rows. A new detector alert can travel with it. A picture difference alone stays in the report. Recheck unmapped timings after trims. Divide a shared image allowance between workspaces, for example 10, 5 and 5 with `--max-images`. Each comparison covers the edits, without approving the entire film.
 
 To export the optional agent skill, run `vqa skill --out ./video-review`. Keep the accompanying files together. The tool does not select a model for you. If you choose a cloud-based reviewer, check which evidence you are allowing it to read.
 

@@ -87,6 +87,9 @@ jobs:
           vqa demo --out demo
           test -s demo/brief.txt
           test -s demo/comparison/report.md
+          test -s demo/comparison/brief.txt
+          test -s demo/comparison/issues.json
+          vqa queue demo/comparison --limit 1
           vqa queue demo --limit 1
           video-qa-kit demo --lang en --out "English example"
           test -s "English example/probe/audio-0001.wav"

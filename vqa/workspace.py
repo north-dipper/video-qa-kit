@@ -179,6 +179,7 @@ def focus(ff, args, out):
     events = plan.read_events(timeline, t)
     data = plan.build(video, digest, t, count, events, items, cuts,
                       visual_only=visual, suspects=suspects, signals=signals,
+                      avoid_blanks=initial.get("avoid_blanks", False),
                       overview_limit=budget.overview_limit(t, config) if config else None)
     if config:
         data["viewing"] = config

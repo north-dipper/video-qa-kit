@@ -89,6 +89,13 @@ class Transitions(unittest.TestCase):
             self.assertEqual(spot["sheets"][0]["crop"], spot["crop"])
             page = "second/" + spot["sheets"][0]["file"]
             first = "first/sheet-001.png"
+            run("record", work, "--source", "human", "--seen", page, "--target", "spot:1",
+                "--type", "continuity", "--subject", "corner", "--frames", 40, "--action", "decide",
+                "--reason", "new patch", "--evidence", page)
+            run("report", work, "--out", work/"recorded")
+            entry = json.loads((work/"recorded/report.json").read_bytes())
+            self.assertEqual(entry["resolutions"]["spot:1"], "review:1")
+            self.assertEqual(entry["findings"][0]["frames"], [40])
             review.update(source="human", seen=[first], checked=["visual_semantics"], approve=True)
             path = work/"review.json"
             path.write_text(json.dumps(review))

@@ -120,4 +120,4 @@ def run(ff, args, out):
     comparison.mkdir()
     diff.run(ff, SimpleNamespace(video=old, new=new, mixes=None,
                                  issues=out/"report.json", lang=args.lang), comparison)
-    print("Open report.html or brief.txt, then comparison/report.md.")
+    print("Open report.html or brief.txt, then comparison/brief.txt or comparison/report.md.")

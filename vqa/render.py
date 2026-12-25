@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 from . import english
 from .budget import NAMES
-from .probe import LABELS
+from .probe import LABELS, luma
 from .records import ranges
 
 TYPES = {**LABELS, "timestamp_gap": "时间间隔异常", "timestamp_order": "时间戳顺序异常"}
@@ -98,6 +98,8 @@ def summary(data):
         return f"有 {len(open_items)} 处需要回看", open_items[0]["observation"]
     if "reviewer" not in data:
         return "体检完成，内容待审", "程序没有筛出异常候选。画面内容与动作仍需检查。"
+    if not data["approval_blockers"]:
+        return "未发现需改项", "已完成记录范围内的复核，尚未确认交付。"
     return "还需复核", "请核对未查的部分和疑点去向。审片人还没有确认交付。"
 
 
@@ -264,6 +266,7 @@ def render(data):
     for line in coverage(data):
         para(line)
     heading("evidence")
+    levels = {f["id"]: luma(f, en) for f in data["detector"]["candidates"] if "mean_luma_range" in f}
     if not data["findings"]:
         para("No open findings." if en else "没有待处理的发现。")
     for i, item in enumerate(data["findings"], 1):
@@ -290,6 +293,9 @@ def render(data):
         html.append(f'<article id="issue-{i}"><h3><span>{time}</span>{h(label)}</h3>')
         markdown.append(f"### {time}　{md(label)}")
         para(item["reason"])
+        for target in item.get("addresses") or [item["id"]]:
+            if target in levels:
+                para(levels[target])
         html.append(f'<p class="trace">{h(trace)}</p>')
         markdown.append(md(trace))
         start = item.get("audio_start_s")
@@ -319,6 +325,8 @@ def render(data):
     for dismissal in data["dismissed"]:
         para(f"Dismissed {dismissal['target']}. {dismissal['reason']}" if en else
              f"已排除{target_name(dismissal['target'])}。{dismissal['reason']}")
+        if dismissal["target"] in levels:
+            para(levels[dismissal["target"]])
         gallery(dismissal["evidence"])
     heading("overview")
     if data["overview"]:

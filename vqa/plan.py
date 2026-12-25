@@ -151,7 +151,7 @@ def interval_picks(requests, chosen, *, short):
 
 
 def sample(t, budget, events, items, cuts, allocation="balanced", suspects=(), *,
-           signals=(), overview_limit=None):
+           signals=(), overview_limit=None, avoid_blanks=True):
     """Reserve an overview, then allocate detail frames across cues."""
     if allocation not in ("balanced", "legacy"):
         raise ValueError("Unknown frame allocation")
@@ -179,9 +179,23 @@ def sample(t, budget, events, items, cuts, allocation="balanced", suspects=(), *
     slots = min(seconds, (limit + 1) // 2)
     if overview_limit is not None:
         slots = min(slots, overview_limit)
+    anchors = []
     for i in range(slots):
         offset = i if slots == seconds else (i + 0.5) * duration / slots
-        add(at(t.times[0] + offset), "全片概览")
+        anchors.append(at(t.times[0] + offset))
+    # Keep the original sample if its neighbourhood is entirely blank. Never
+    # replace a time slot with a far-away shot or use a second slot's picture.
+    blanks = {n for row in items if row["type"] in ("flash_frame", "black_frames")
+              for n in row["frames"]} if avoid_blanks else set()
+    for i, n in enumerate(anchors):
+        if n in blanks:
+            lo = (anchors[i-1]+n)//2+1 if i else 0
+            hi = (anchors[i+1]+n)//2 if i+1 < slots else t.count-1
+            lo = max(lo, int(t.times.searchsorted(t.times[n]-.5)))
+            hi = min(hi, int(t.times.searchsorted(t.times[n]+.5, side="right"))-1)
+            n = min((k for k in range(lo, hi+1) if k not in blanks),
+                    key=lambda k: (abs(k-n), -k), default=n)
+        add(n, "全片概览")
     overview = sorted(chosen)
 
     # Give each suspect a turn before taking a second window for another one.
@@ -266,11 +280,11 @@ def sample(t, budget, events, items, cuts, allocation="balanced", suspects=(), *
 
 
 def build(video, digest, t, budget, events, items, cuts, *, allocation="balanced",
-          visual_only=False, suspects=None, signals=(), overview_limit=None):
+          visual_only=False, suspects=None, signals=(), overview_limit=None, avoid_blanks=True):
     overview, frames = sample(t, budget, events, items, cuts, allocation, suspects or (),
-                              signals=signals, overview_limit=overview_limit)
+                              signals=signals, overview_limit=overview_limit, avoid_blanks=avoid_blanks)
     data = dict(video=video.name, sha256=digest, budget=budget,
-                allocation=allocation,
+                allocation=allocation, avoid_blanks=avoid_blanks,
                 count=len(frames), overview=overview, frames=frames,
                 frames_arg=",".join(str(f["frame"]) for f in frames))
     if visual_only:

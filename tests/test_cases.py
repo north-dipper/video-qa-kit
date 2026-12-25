@@ -54,7 +54,7 @@ class CaseTests(unittest.TestCase):
                 if name != "base":
                     vqa("diff", CASES/(name+".mp4"), CASES/"base.mp4", "--lang", "en",
                         "--issues", root/"report.json", "--out", root/"revision")
-                    for file in ("report.md", "diff.json"):
+                    for file in ("report.md", "brief.txt", "diff.json", "issues.json"):
                         content = (root/"revision"/file).read_text(encoding="utf-8")
                         self.assertNotRegex(content, r"[\u4e00-\u9fff]")
 

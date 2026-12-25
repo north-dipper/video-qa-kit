@@ -46,6 +46,8 @@ def summary(data):
             return "Open questions", row["observation"]
     if "reviewer" not in data:
         return "Technical scan complete", "No alerts. Visual content still needs review."
+    if not data["approval_blockers"]:
+        return "No fixes requested", "Review complete within the recorded scope. Delivery approval is pending."
     return "Review incomplete", "Check outstanding items and reviewer approval."
 
 
@@ -98,6 +100,7 @@ def coverage(data):
 
 
 def probe_markdown(data):
+    from .probe import luma
     v = data["video"]
     lines = ["# Technical scan", f"{v['frame_count']} frames, {v['width']} × {v['height']}, "
              f"{v['end_s']-v['start_s']:.3f} s. Frame numbers start at zero."]
@@ -115,6 +118,8 @@ def probe_markdown(data):
         if ns:
             lines.append(f"{label} {ns[0]}–{ns[-1]}")
         lines.append(row["reason"])
+        if luma(row, True):
+            lines.append(luma(row, True))
         for key in row["evidence"]:
             if key.endswith(".wav"):
                 lines.append(f"[Listen from {row['audio_start_s']:.3f} s]({key})")

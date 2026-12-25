@@ -81,7 +81,11 @@ class Pictures:
         items = list(timestamps(t))
 
         def add(kind, a, b, description):
-            items.append(finding(kind, t.times[a], t.stop(b), list(range(a, b + 1)), description))
+            row = finding(kind, t.times[a], t.stop(b), list(range(a, b + 1)), description)
+            if kind in ("flash_frame", "black_frames"):
+                levels = light[a:b+1]
+                row["mean_luma_range"] = [round(float(x), 2) for x in (levels.min(), levels.max())]
+            items.append(row)
 
         black = dark >= 0.98
         for a, b in runs(black):
@@ -128,6 +132,15 @@ def sound_findings(t, stats):
         yield finding("av_offset", t.times[0], t.end, [0, t.count-1],
                       f"声音比参考音轨{direction} {abs(lag):g} 毫秒。",
                       offset_ms=lag, reference=stats["reference"])
+
+
+def luma(row, en=False):
+    if "mean_luma_range" not in row:
+        return ""
+    lo, hi = row["mean_luma_range"]
+    value = f"{lo:g}" if lo == hi else f"{lo:g}–{hi:g}"
+    return (f"Mean frame luma {value} (160 × 90, scale 0–255)." if en else
+            f"逐帧平均亮度 {value}（160 × 90 缩略图，范围 0 至 255）。")
 
 
 AUDIO = ["loudness", "true_peak", "clipping", "silence"]
@@ -199,6 +212,8 @@ def report(data):
         a, b = item["segment"]
         rank = {"high": "优先看", "normal": "建议看", "low": "可后看"}[priority(item)]
         lines.extend([f"### {a:.4f}–{b:.4f} 秒 {ids} · {rank}", "", item["reason"], ""])
+        if luma(item):
+            lines.append(luma(item))
         for path in item["evidence"]:
             if path.endswith(".wav"):
                 lines.append(f"[试听从 {item['audio_start_s']:.3f} 秒开始的原声]({path})")

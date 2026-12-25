@@ -246,3 +246,6 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(q["deferred"],2)
         self.assertEqual(q["skipped_repeats"],2)
         self.assertEqual(budget.comparison(budget.policy("local"),issues,changes)["next"],[])
+        spent = budget.comparison(budget.policy("quick", 2), issues, changes, ["a.png", "b.png"])
+        self.assertEqual(spent["next"], [])
+        self.assertEqual(spent["deferred"], 2)

@@ -237,14 +237,21 @@ def state(args):
 
 
 def queue(ff, args, out):
-    p, config, data = state(args)
-    result = shortlist(p, config, data, args.limit)
+    root = args.work.resolve(strict=True)
+    if local(root, "diff.json").exists():
+        from . import revision
+        receipt = args.review or local(root, "review.json")
+        data = revision.load(root, load_object(receipt) if args.review or receipt.exists() else None)
+        result = revision.queue(data, args.limit)
+    else:
+        p, config, data = state(args)
+        result = shortlist(p, config, data, args.limit)
     if out is not None:
         for item in result["next"]:
             key = item["path"]
             dest = out/key
             dest.parent.mkdir(parents=True, exist_ok=True)
-            copyfile(local(p.root, key), dest)
+            copyfile(local(root, key), dest)
         write_json(out/"queue.json", result)
         return 0
     print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
@@ -288,12 +295,12 @@ def peer(ff, args, out):
     print(f"{len(mapping)} images. Share only images/ with the independent reader.")
 
 
-def comparison(config, findings, changes):
+def comparison(config, findings, changes, seen=(), limit=None):
     """Never drop actual evidence. Shortlist pairs that need judgment first."""
     def rows(items, label):
         return [[(k, label) for k in item["evidence"] if k.endswith(".png")] for item in items]
     new = [c for c in changes if c["outside_issues"]]
-    leads = [f for f in findings if f["status"] != "fixed"]
+    leads = [f for f in findings if f["status"] not in ("fixed", "dismissed")]
     # Alternate issue and unexpected-change groups so a long issue list
     # cannot displace every off-list change when the allowance is small.
     groups = rotate([rows(leads, "issue"), rows(new, "outside")])
@@ -303,7 +310,11 @@ def comparison(config, findings, changes):
     unique = {}
     for path, why in order:
         unique.setdefault(path, why)
-    selected = list(unique)[:config["primary"]]
-    return dict(mode=config["mode"], limit=config["primary"],
+    viewed = set(seen)
+    available = [k for k in unique if k not in viewed]
+    left = max(0, config["primary"]-len(viewed))
+    selected = available[:min(left, limit) if limit is not None else left]
+    return dict(mode=config["mode"], limit=config["primary"], viewed=len(viewed), left=left,
+                over=max(0, len(viewed)-config["primary"]),
                 next=[dict(path=k, reason=unique[k]) for k in selected],
-                deferred=len(unique)-len(selected), skipped_repeats=len(order)-len(unique))
+                deferred=len(available)-len(selected), skipped_repeats=len(order)-len(unique))

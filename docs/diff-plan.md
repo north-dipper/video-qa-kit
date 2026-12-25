@@ -12,7 +12,7 @@ python -m vqa frames cut.mp4 --plan out/plan.json --part overview --sheet 4 --no
 python -m vqa frames cut.mp4 --plan out/plan.json --part detail --sheet 4 --no-stills --out out/second
 ```
 
-`overview` 和 `detail` 互不重叠。省略 `--part` 会取整份计划。`--no-stills` 只保留拼图和索引，去掉它可保留单帧。计划里的 `sha256` 绑定成片，换版后须重做计划。预算按原片唯一帧号计算，包含第一遍浏览，超过总帧数时只取已有画面。自行追加的放大、视频片段和重复查看需另记成本。
+`overview` 和 `detail` 互不重叠。概览落在检测出的闪白或黑场时，优先取邻近正常帧，同样近时取后面一帧。半秒内和本取样区都找不到替代帧就保留原帧。异常仍在体检和细查里。省略 `--part` 会取整份计划。`--no-stills` 只保留拼图和索引，去掉它可保留单帧。计划里的 `sha256` 绑定成片，换版后须重做计划。预算按原片唯一帧号计算，包含第一遍浏览，超过总帧数时只取已有画面。自行追加的放大、视频片段和重复查看需另记成本。
 
 `frames` 按原片显示顺序列出帧号、播放秒数、入选原因。`overview` 是其中的概览帧号，`frames_arg` 可交给仅支持 `--frames` 的调用者。通常每秒一帧打底，最多占预算的一半（奇数向上取整）。长片预算不足时先均匀覆盖全程。
 
@@ -79,13 +79,36 @@ python -m vqa diff old.mp4 new.mp4 --issues out/before/findings.json --out out/c
 
 帧号从 0 开始，`segment` 为含起点、不含终点的秒区间。单个时间点可以写成 `"time":1.4`。只给离散帧时，间隔不算已标记。给了区间时以区间为准。对照图左旧右新。单条问题最多点名 6 帧逐张出图，更长的范围取起点、差异峰值和末帧。图片文字说明包含两侧实际帧号、时间、平均亮度和局部差值。
 
-读 `report.md` 或 `diff.json`：
+省略类型时按 `visual` 处理。指定了类型就会校验拼写，例如黑场是 `black_frames`。完整列表见 `vqa diff --help`。先听 `brief.txt`，再按 `report.md` 或 `diff.json` 找证据。
+
+- `new_findings` 是新版在对应区间新触发的检测，带 `new:1` 这样的编号。单纯画面有变化不算新故障。
 
 - `findings` 是原问题的复核。能重新触发的程序检测才有机会给出 `fixed` 或 `present`。时段缺失、证据不足、需要理解动作或核对工程时为 `unconfirmed`。即使显示已修复，也只代表原位置的这项检测通过。
 - `changes` 按共同播放时间就近配帧。两版缩至 320 × 180，比每个 8 × 8 区域的 RGB 平均绝对差，边缘按实际像素数算。最大块达到 8/255 时提示，间隔不超过 125 毫秒的变化可合并，遇到切镜再分开。每项 `outside_issues` 列出旧问题单以外达阈值的区间。改动和缺陷须分开判断。
 - `audio` 先检查两版成片的声音整体早晚，再按 100 毫秒的窗口比较对齐后重叠的部分。只在 `unchanged` 时确认两边解码到 48 kHz、16 位后的采样与长度一致。
 - 某些解码器会把 MP4 的最后一个 AAC 包补齐到 1024 个采样。工具通过 FFmpeg 的 `framecrc` 读取音频包的时间信息，确认末包较短、时钟与采样率一致且与前包连续时，按末包终点截去填充。体检、版本对照和试听片段沿用同一终点。若精简版 FFmpeg 没有该输出格式或时间信息不足，则保留解码结果，片尾差异需核实。
 - 两版帧率不同仍按秒对照，较长一版的多余开头和尾段单列。中间插入、删段或变速不会自动重排匹配，建议先把对应镜头截出来。两版完全重生成时宜按剧本逐个评估候选。
+
+## 三版接力
+
+假设首审、两次对照总共最多 20 张图，可先给首审 10 张，每轮对照 5 张。三次工作目录独立计数，余量由审片人分配。首版用已经导出的 `out/final/report.json`。只做体检时也可传首版的 `out/report.json`。
+
+```sh
+vqa diff v1.mp4 v2.mp4 --issues out/final/report.json --max-images 5 --out d12
+vqa queue d12 --limit 2
+```
+
+核对相应图片后，用实际编号、文件名和理由替换下面的例子。每次登记后可用 queue 看剩余名额。未看的图片不计入已看。声音对照把一对 WAV 都列在 `--heard` 和 `--evidence` 中。
+
+```sh
+vqa record d12 --source human --issue issue:1 --verdict fixed --reason "修订版末字已完整" --seen pair-00000024-00000024.png --evidence pair-00000024-00000024.png
+vqa report d12
+vqa diff v2.mp4 v3.mp4 --issues d12/final/issues.json --max-images 5 --out d23
+```
+
+旧问题用 `issue:1` 等编号，已修复用 fixed，仍有问题用 present，需要再查用 unconfirmed，有反证才用 dismissed。新增候选只可用后三项。每条判断引用该条全部对照文件。证据不足时保留待核，不用猜。机器初判保留在 `automatic`，审片人结论进入最终简报。对照不批准整片交付。
+
+无复核记录时直接传 `d12/issues.json`。有记录时先运行 report，再传 `d12/final/issues.json`。两份清单都绑定第二版的文件摘要，只向下传待处理项，不复活已修复或已排除项。`diff.json` 保留历史证据，不能当下一版清单。剪短后没有对应时间的条目列在 `unmapped`，须先在新版重新定位。画面帧率改变时按时间保留连续区间，不照搬帧号。
 
 ## 区分轻声改动、整体偏移和重新压缩
 

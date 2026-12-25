@@ -41,6 +41,16 @@
 
 ## 怎么收每条疑点
 
+优先用命令记录。以下示例假设已经看过并登记了对应文件。帧号按空格分隔，默认从最早一帧到最后一帧结束，按原片时间戳计算。可用 `--segment 起秒 止秒` 指定实际区间。要记录与已有线索无关的新发现，去掉 `--target`。其他画面或声音类型可用 `visual` 或 `audio`，把具体内容写在 `--subject` 和 `--reason`。
+
+```sh
+vqa record out --target suspect:s1 spot:1 --type motion_jump --subject 杯子 --frames 24 25 --action decide --reason "杯子在两帧间移到另一只手" --evidence second/spot-001-001.png
+vqa record out --type audio --subject 爆音 --segment 1.2 1.4 --action fix --reason "切点有短促爆音" --evidence extra/sound/audio.wav
+vqa record out --target suspect:s2 --action dismiss --reason "杯子被前景遮挡，移开后仍在" --evidence second/context-002-001.png
+```
+
+默认状态为 present，证据有限时用 `--status unconfirmed --action decide`。可选 `--confidence low`、`medium` 或 `high`。对照目录使用单独的 `--issue` 和 `--verdict`，步骤见 [SKILL.md](SKILL.md)。
+
 - 去向由 `addresses` 或 `dismissed` 记录。程序候选用初始报告里的编号，如 `probe:1`。局部变化用 `spot:1` 这样的编号，证据要包含变化前、当时和后一帧。首轮疑点在原编号前加 `suspect:`，如 `suspect:s1`。若几条指向同一处问题，就在同一条发现的 `addresses` 中写对应编号。新发现可省略 `addresses`。每个编号只能处理一次。
 - 确认且需要修改时用 `present` 和 `fix`。异常成立但要看创作意图时用 `present` 和 `decide`。证据不够用 `unconfirmed` 和 `decide`。证据完全拿不到时不要编造，保留未处理状态，把原因记在 `unchecked`。
 - 确有反证，才写进 `dismissed`。示例为 `{"target":"probe:1","reason":"分镜写明白闪转场，前后帧和转场点都吻合。","evidence":["probe/frame-00000060.png"]}`。别忘了在 `seen` 里如实登记。声音候选应引用体检导出的对应音段。
@@ -48,7 +58,7 @@
 - `scope_notes` 写约定范围和方法，例如只核单声道版本。影响交付但还没查清的事写入 `unchecked`，会阻止通过。程序分别统计看过整幅和只看过局部的帧号，无须手算。
 - `approve` 默认保持 `false`。只有你明确同意交付时才填 `true`。要看完整套概览、处理完候选和疑点、核对未查范围。有声片还要听过整段声音并复核音画。确实听过整轨且在其中核过一段声音时，`heard` 可只写 `["source"]`，证据仍能引用相应的体检 WAV。没有参考音轨时，仍须说明未测相对偏移。
 
-运行 `vqa report out`。已有最终报告时保留旧版，用 `--out out/final-2` 另存。报告的 `decision` 为 `fix`、`review` 或 `ready`。程序根据审片记录做一致性检查，无法替你证明看过什么。
+运行 `vqa report out`。已有最终报告时保留旧版，用 `--out out/final-2` 另存。报告的 `decision` 为 `fix`、`review` 或 `ready`。全部处理完但尚未批准时，简报写“未发现需改项”，状态仍为 review。明确批准才运行 `vqa record out --approve` 再出报告。程序根据审片记录做一致性检查，无法替你证明看过什么。
 
 ## 专业档的独立复核
 

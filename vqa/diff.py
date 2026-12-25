@@ -6,9 +6,10 @@ from pathlib import Path
 
 import numpy as np
 
-from . import audio, budget, compare, frames, mixes, probe
-from .diff_report import markdown, english_markdown
-from .media import decode, fingerprint, write_json
+from . import audio, budget, compare, frames, mixes, probe, revision
+from .media import decode, fingerprint
+from .issues import REPEATABLE, SOUND, issue_type
+from .records import unique_object
 
 
 class Cut:
@@ -27,8 +28,12 @@ class Cut:
 def read_issues(path, old):
     if path is None:
         return []
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
     if isinstance(data, dict):
+        if "old" in data and "new" in data:
+            raise ValueError("Use issues.json from the comparison, not diff.json with old frame numbers")
+        if data.get("unmapped"):
+            raise ValueError("Some issues have no corresponding interval. Re-anchor unmapped issues before comparing")
         if data.get("sha256", old.sha) != old.sha:
             raise ValueError("Issue report belongs to a different old video")
         data = data.get("findings", data.get("issues"))
@@ -39,6 +44,9 @@ def read_issues(path, old):
     for i, obj in enumerate(data, 1):
         if not isinstance(obj, dict):
             raise ValueError(f"Invalid issue {i}")
+        kind = issue_type(obj.get("type", "visual"), f"Issue {i}")
+        if ("frame" in obj and "frames" in obj) or ("time" in obj and "segment" in obj):
+            raise ValueError(f"Issue {i} uses conflicting coordinates")
         ns = obj.get("frames", [])
         if "frame" in obj:
             ns = [obj["frame"]]
@@ -63,21 +71,18 @@ def read_issues(path, old):
             raise ValueError(f"Issue {i} outside the old video")
         if a == b:
             b = t.stop(max(0, int(t.times.searchsorted(a + 1e-7, side="right")) - 1))
-        item = probe.finding(str(obj.get("type", "visual")), a, b, ns,
+        if (kind not in SOUND and kind not in ("dropped_frame", "timestamp_gap", "timestamp_order")
+                and any(t.stop(n) <= a + 1e-7 or t.times[n] >= b - 1e-7 for n in ns)):
+            raise ValueError(f"Frame outside the segment in issue {i}")
+        item = probe.finding(kind, a, b, ns,
                              str(obj.get("reason", "")), issue_id=obj.get("id", i))
-        if obj.get("source") == "program" and obj.get("status") == "pending":
+        if obj.get("source", "program") == "program" and obj.get("status") == "pending":
             item["measurement"] = True
         # A list of isolated frames does not claim the entire intervening scene.
         if "segment" not in obj and "time" not in obj and len(ns) < ns[-1] - ns[0] + 1:
             item["intervals"] = [[float(t.times[n]), t.stop(n)] for n in ns]
         result.append(item)
     return result
-
-
-# Only checks repeatable from the two files can have a measured verdict.
-REPEATABLE = {"black_frames", "flash_frame", "duplicate_frame", "freeze",
-              "dropped_frame", "silence", "clipping"}
-SOUND = {*probe.AUDIO, "av_offset", "audio_change", "audio_candidate", "mix_change"}
 
 
 def overlap(left, right):
@@ -147,6 +152,29 @@ def review(issues, comp, old, new):
             indices = [peak]
         issue["points"] = [describe_point(comp, i, old, new) for i in indices]
         issue["max_block_delta"] = round(float(comp.scores[peak]), 3)
+
+
+def new_detections(old, new, comp):
+    """Only carry detector events, never infer a new defect from a pixel delta."""
+    prior = {}
+    for row in sorted(old.findings, key=lambda f: f["segment"][0], reverse=True):
+        prior.setdefault(row["type"], []).append(row["segment"])
+    result = []
+    for row in sorted(new.findings, key=lambda f: f["segment"][0]):
+        windows = prior.get(row["type"], [])
+        while windows and windows[-1][1] <= row["segment"][0] + 1e-7:
+            windows.pop()
+        if windows and overlap(windows[-1], row["segment"]):
+            continue
+        item = dict(row, points=[], evidence=[])
+        if row["type"] not in SOUND:
+            ns = row.get("neighbors", row["frames"])
+            for n in sorted({ns[0], ns[-1]}):
+                i = int(comp.new.searchsorted(n))
+                if i < len(comp.new) and comp.new[i] == n:
+                    item["points"].append(describe_point(comp, i, old, new))
+        result.append(item)
+    return result
 
 
 def video_changes(comp, old, new, issues):
@@ -240,19 +268,43 @@ def sound_evidence(ff, paths, old, new, issues, out, events, kind):
 
 
 def soundtrack(ff, old, new, issues, out):
-    if not old.t.has_audio or not new.t.has_audio:
-        state = "added" if new.t.has_audio else "removed" if old.t.has_audio else "absent"
-        return dict(state=state, changes=[])
-    if any(item["type"] in ("clipping", "silence") for item in issues):
-        for cut in (old, new):
+    for cut in (old, new):
+        if cut.t.has_audio:
             stats = audio.inspect(ff, cut.path, None)
             cut.audio_end = stats["duration_s"]
             cut.findings.extend(probe.sound_findings(cut.t, stats))
+    if not old.t.has_audio or not new.t.has_audio:
+        state = "added" if new.t.has_audio else "removed" if old.t.has_audio else "absent"
+        return dict(state=state, changes=[])
     paths = old.path, new.path
     result = compare.sound(ff, *paths)
     sound_evidence(ff, paths, old, new, issues, out, result["changes"], "audio_change")
     sound_evidence(ff, paths, old, new, issues, out, result.get("candidates", []), "audio_candidate")
     return result
+
+
+def issue_audio(ff, old, new, items, sound, out):
+    for i, row in enumerate(items):
+        if row["type"] not in SOUND or row["type"] == "mix_change":
+            continue
+        a, b = row["segment"]
+        if min(old.audio_end, new.audio_end) < b - 1e-5:
+            continue
+        # Reuse excerpts only when the time bases and the covered range match.
+        for event in sound["changes"] + sound.get("candidates", []):
+            start = event["audio_start_s"]
+            if (not sound.get("offset_ms") and start <= a and
+                    b <= min(start+6, event["segment"][1]+.5)):
+                row["evidence"] = event["evidence"]
+                break
+        else:
+            start = max(0, a-.5)
+            if start+6 < b:
+                row["partial_audio"] = True
+            for side, cut in (("old", old), ("new", new)):
+                name = f"{side}-issue-{i:04d}.wav"
+                audio.extract(ff, cut.path, start, min(start+6, b+.5), out / name)
+                row["evidence"].append(name)
 
 
 def run(ff, args, out):
@@ -264,8 +316,10 @@ def run(ff, args, out):
     comp = compare.differences(ff, args, old.t, new.t)
     sound = soundtrack(ff, old, new, issues, out)
     review(issues, comp, old, new)
+    fresh = new_detections(old, new, comp)
     changes = video_changes(comp, old, new, issues)
-    render_pairs(ff, old, new, issues + changes, out)
+    issue_audio(ff, old, new, issues + fresh, sound, out)
+    render_pairs(ff, old, new, issues + fresh + changes, out)
     checked = ["visual_change"]
     unchecked = ["semantic_repair", "audio_visual_events", "edit_retiming"]
     if sound["state"] in ("unchanged", "changed", "below_threshold", "review", "shifted"):
@@ -284,10 +338,15 @@ def run(ff, args, out):
     data = dict(old=old.info(), new=new.info(), checked=checked, unchecked=unchecked,
                 alignment="nearest_pts", common_segment=[float(comp.times[0]), float(comp.end)],
                 block_threshold=compare.BLOCK_THRESHOLD, grid=[compare.WIDTH, compare.HEIGHT],
-                findings=issues, changes=changes, audio=sound, mixes=masters)
+                findings=issues, new_findings=fresh, changes=changes, audio=sound, mixes=masters,
+                viewing=config, same_timeline=(old.t.count == new.t.count and
+                    abs(old.t.end-new.t.end) < 1e-5 and
+                    bool(np.allclose(old.t.times, new.t.times, rtol=0, atol=1e-5))))
+    for cut in (old, new):
+        if fingerprint(cut.path) != cut.sha:
+            raise ValueError("Video changed while preparing the comparison")
     data["lang"] = getattr(args, "lang", "zh")
-    body = english_markdown(data) if data["lang"] == "en" else markdown(data)
-    write_json(out / "diff.json", data)
-    write_json(out / "queue.json", budget.comparison(config, issues, changes))
-    (out / "report.md").write_text(body, encoding="utf-8")
-    print(f"{len(issues)} previous issues, {len(changes)} visual spans, audio: {sound['state']}")
+    data["hashes"] = {p.name: fingerprint(p) for p in sorted(out.iterdir()) if p.is_file()}
+    revision.write(data, out)
+    print(f"{len(issues)} previous issues, {len(fresh)} new alerts, {len(changes)} visual spans, "
+          f"audio: {sound['state']}. Read brief.txt. Carry issues.json to the next edit.")

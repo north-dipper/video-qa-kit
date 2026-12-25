@@ -2,6 +2,10 @@
 
 ## Unreleased · 0.3.0
 
+- Added spoken revision summaries, evidence-backed comparison decisions and a file-bound issue list for the next edit. Unknown issue types now fail with valid choices.
+- Extended `record` to log missed findings, grouped suspect and local-change decisions, and explicit approval. Missing frame errors identify relevant indexed images.
+- Moved overview samples off flashes and black frames when a nearby alternative exists. The scan still reports the events and their thumbnail brightness.
+
 - Read streamed WAV metadata without seeking on Windows.
 
 - Added English reports, an audible dropout and repair in the demo, an offline test source, and a Windows lane in the manual matrix.

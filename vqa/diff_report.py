@@ -3,6 +3,7 @@ import html
 import re
 
 from .english import LABELS
+from .probe import LABELS as ZH, luma
 
 VERDICTS = {
     "新版没有覆盖原区间。": "The new edit does not cover this interval.",
@@ -43,13 +44,13 @@ def english_markdown(data):
                      f"{time([cut['start_s'], cut['end_s']])}. Sections outside the overlap are not compared.")
     if data["findings"]:
         lines.append("## Previous issues")
-    for i, row in enumerate(data["findings"], 1):
-        row["verdict"] = VERDICTS[row["verdict"]]
-        if row.pop("measurement", False):
-            row["reason"] = LABELS.get(row["type"], row["type"])
+    for row in data["findings"] + data["new_findings"]:
+        if row["id"] == "new:1":
+            lines.append("## New detector candidates")
         interval = f"{len(row['frames'])} sampled frames" if "intervals" in row else time(row["segment"])
-        lines.extend([f"### {i}. {row['status'].capitalize()} · {interval}",
-                      plain(row["reason"] or row["type"]), row["verdict"]])
+        label = "Original observation" if row["id"].startswith("issue:") else "New detection"
+        lines.extend([f"### {row['id']} · {row['status'].capitalize()} · {interval}",
+                      label + " — " + plain(row["reason"] or row["type"]), *decision(row, True)])
         pairs(row)
     lines.append("## Sound")
     sound, masters = data["audio"], data["mixes"]
@@ -105,7 +106,14 @@ def english_markdown(data):
         pairs(row)
     return "\n\n".join(lines)+"\n"
 
-STATUS = {"fixed": "已修复", "present": "仍存在", "unconfirmed": "无法确认"}
+STATUS = {"fixed": "已修复", "present": "存在", "unconfirmed": "待核实",
+          "pending": "待复核", "dismissed": "已排除"}
+NAMES = {**ZH, "visual": "画面", "audio": "声音", "motion_jump": "动作跳变",
+         "mirrored_segment": "画面翻转", "anatomy": "身体结构", "text_cut": "文字截断",
+         "continuity": "连续性", "sync": "音画同步", "pop": "爆音", "dropped_frame": "掉帧",
+         "timestamp_gap": "时间间隔异常", "timestamp_order": "时间戳顺序异常",
+         "audio_change": "声音变化", "audio_candidate": "疑似声音变化",
+         "mix_change": "终混变化", "visual_change": "画面变化"}
 SOUND = {"added": "新版增加了音轨。", "removed": "新版移除了音轨。",
          "absent": "两版都没有音轨。", "channel_change": "声道数改变，未逐点比较。",
          "unchanged": "无变化。两版解码到 48 kHz、16 位后的音频采样逐点一致。",
@@ -122,6 +130,119 @@ def plain(text):
 
 def span(segment):
     return f"{segment[0]:.4f}–{segment[1]:.4f} 秒"
+
+
+def chinese_descriptions(data):
+    """Recreate generated descriptions when re-exporting an English comparison."""
+    verdicts = {en: zh for zh, en in VERDICTS.items()}
+    for row in data["findings"]:
+        measured = row.get("automatic", row)
+        measured["verdict"] = verdicts[measured["verdict"]]
+    for row in data["new_findings"]:
+        row["reason"] = NAMES[row["type"]]
+    for row in data["changes"]:
+        a, b = row["frames"]
+        c, d = row["new_frames"]
+        row["reason"] = f"旧版 {b-a+1} 帧，新版 {d-c+1} 帧。"
+    for row in data["audio"]["changes"]:
+        row["reason"] = f"声音差值最响的 100 毫秒为 {row['peak_rms_dbfs']:g} dBFS。"
+    for row in data["audio"].get("candidates", []):
+        row["reason"] = "请对照试听。"
+    for row in (data["mixes"] or {}).get("changes", []):
+        row["reason"] = f"无损终混有 {row['changed_samples']} 个采样位置不同。"
+
+
+def decision(row, en):
+    lines = []
+    if luma(row, en):
+        lines.append(luma(row, en))
+    if "automatic" in row:
+        auto = row["automatic"]["status"]
+        who = plain(row["source"])
+        lines.append(f"Reviewed by {who}. {plain(row['verdict'])}" if en else
+                     f"复核人 {who}。{plain(row['verdict'])}")
+        lines.append("Initial detector result — " + auto if en else "程序初判为" + STATUS[auto] + "。")
+    elif "verdict" in row:
+        lines.append(plain(row["verdict"]))
+    if row["evidence"] and row["evidence"][0].endswith(".wav"):
+        a, b = row["evidence"]
+        lines.append(f"[Old excerpt]({a}) · [New excerpt]({b})" if en else
+                     f"[试听旧版]({a}) · [试听新版]({b})")
+    return lines
+
+
+def brief(data, handoff):
+    """Spoken conclusions. Keep detector results distinct from reviewer decisions."""
+    en = data["lang"] == "en"
+    old, fresh = data["findings"], data["new_findings"]
+    fixed = sum(r["status"] == "fixed" for r in old)
+    left = len(handoff["issues"]) + len(handoff["unmapped"])
+    lines = [f"Revision check. Fixed {fixed} of {len(old)} prior issues. "
+             f"{len(fresh)} new alerts. {left} open items on the list." if en else
+             f"两版对照。旧问题共 {len(old)} 条，已修复 {fixed} 条。"
+             f"新增 {len(fresh)} 条检测提示。问题单上还有 {left} 条待处理。"]
+    for row in sorted(old + fresh, key=lambda r: r["status"] in ("fixed", "dismissed")):
+        start, end = (f"{s:.4f}".rstrip("0").rstrip(".") for s in row["segment"])
+        kind = row["type"]
+        reviewed = "automatic" in row
+        status = row["status"]
+        note = row["verdict"] if reviewed else row.get("reason", "")
+        if not reviewed and status == "fixed":
+            note = ""
+        note = " ".join(note.split())
+        if en:
+            source = "Reviewer" if reviewed else "Detector"
+            name = LABELS.get(kind, kind.replace("_", " "))
+            when = f"Samples starting at {start}" if "intervals" in row else f"{start} to {end}"
+            lines.append(f"{when} seconds. {name}. {source} — {status}. {note}".strip())
+        else:
+            source = "审片人复核" if reviewed else "程序检测"
+            name = NAMES.get(kind, kind)
+            when = f"从 {start} 秒起的离散取样" if "intervals" in row else f"{start} 至 {end} 秒"
+            lines.append(f"{when}，{name}。{source}，{STATUS[status]}。{note}")
+    extra = [s for r in data["changes"] for s in r["outside_issues"]
+             if not any(f["points"] and f["segment"][0] <= s[0]+1e-6 and f["segment"][1] >= s[1]-1e-6
+                        for f in fresh)]
+    if extra:
+        times = ", ".join(f"{a:g}" for a, b in extra[:5])
+        lines.append(f"{len(extra)} other picture changes to check. Start times in seconds include {times}."
+                     if en else f"另有 {len(extra)} 段画面变化，需判断是否有意。起点包括 {times} 秒。")
+    sound = data["audio"]
+    states = {"absent": "Neither cut has sound.", "added": "Soundtrack added.",
+              "removed": "Soundtrack removed.", "unchanged": "Decoded audio matches.",
+              "changed": "Audio changes detected.", "channel_change": "Channel count changed.",
+              "below_threshold": "Audio differences below threshold.", "review": "Check audio excerpts.",
+              "shifted": "Audio shifted."}
+    lines.append((states if en else SOUND)[sound["state"]])
+    if sound.get("offset_ms"):
+        offset = sound["offset_ms"]
+        lines.append(f"New audio is {abs(offset):g} ms {'late' if offset > 0 else 'early'}." if en else
+                     f"新版声音整体{'晚' if offset > 0 else '早'} {abs(offset):g} 毫秒。")
+    if sound.get("length_change"):
+        a, b = sound["duration_s"]
+        lines.append(f"Audio length changed from {a:.3f} to {b:.3f} seconds." if en else
+                     f"声音长度由 {a:.3f} 秒变为 {b:.3f} 秒。")
+    events = sound["changes"] + sound.get("candidates", [])
+    if events:
+        times = ", ".join(f"{e.get('new_segment', e['segment'])[0]:.3f}"
+                          for e in sorted(events, key=lambda e: e["segment"][0])[:5])
+        lines.append(f"{len(events)} audio differences. New start times include {times} seconds." if en
+                     else f"共 {len(events)} 处声音差异，新版起点包括 {times} 秒。")
+    if handoff["unmapped"]:
+        n = len(handoff["unmapped"])
+        lines.append(f"Re-anchor {n} issues before comparing again." if en else
+                     f"有 {n} 条无法定位到新版，请先核对时间。")
+    if not data["same_timeline"]:
+        lines.append("Timelines differ. Check the shot positions." if en else "时间线不同，请核对镜头位置。")
+    if "reviewer" in data:
+        n = len(data["reviewer"]["seen"])
+        m = len(data["reviewer"]["heard"])
+        lines.append(f"Reviewed {n} images and {m} audio excerpts." if en else
+                     f"复核记录包括 {n} 张图和 {m} 段声音。")
+        if n > data["viewing"]["primary"]:
+            lines.append("Image allowance exceeded." if en else "已超过本次看图上限。")
+    lines.append("This comparison does not approve delivery." if en else "本次对照只核对修改情况，未作整片交付判断。")
+    return "\n\n".join(lines)+"\n"
 
 
 def images(item, grid):
@@ -216,13 +337,16 @@ def markdown(data):
 
     if issues:
         lines.extend(["## 逐条复核", ""])
-        for i, item in enumerate(issues, 1):
-            interval = span(item["segment"])
-            if "intervals" in item:
-                interval = f"原片离散取样 {len(item['frames'])} 帧"
-            lines.extend([f"### {i}. {STATUS[item['status']]} · {interval}", "",
-                          plain(item["reason"] or item["type"]), "", item["verdict"], ""])
-            lines.extend(images(item, data["grid"]))
+    for item in issues + data["new_findings"]:
+        if item["id"] == "new:1":
+            lines.extend(["## 新版新增的检测提示", ""])
+        interval = span(item["segment"])
+        if "intervals" in item:
+            interval = f"原片离散取样 {len(item['frames'])} 帧"
+        label = "原问题记录" if item["id"].startswith("issue:") else "新增检测提示"
+        lines.extend([f"### {item['id']} · {STATUS[item['status']]} · {interval}", "",
+                      label + "　" + plain(item["reason"] or item["type"]), "", *decision(item, False), ""])
+        lines.extend(images(item, data["grid"]))
 
     lines.extend(sound_lines(sound, data["mixes"], issues))
 
