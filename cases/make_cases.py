@@ -26,6 +26,8 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
@@ -64,13 +66,32 @@ def clipping_segments(samples):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--src", required=True)
-    ap.add_argument("--start", type=float, default=6.5)
+    ap.add_argument("--src", help="Local clip. Omit for the bundled offline test source.")
+    ap.add_argument("--start", type=float)
     ap.add_argument("--dur", type=float, default=10.0)
     ap.add_argument("--out", default="cases/out")
-    ap.add_argument("--size", default="1280x720")
+    ap.add_argument("--size")
     ap.add_argument("--ffmpeg", default=os.environ.get("FFMPEG") or shutil.which("ffmpeg") or "ffmpeg")
     a = ap.parse_args()
+    if a.src is None:
+        if a.start not in (0, None):
+            ap.error("Use --src when selecting a non-zero start")
+        a.start = 0
+        a.size = a.size or "640x360"
+        with TemporaryDirectory() as tmp:
+            a.src = str(Path(tmp) / "clean.mkv")
+            water = Path(__file__).resolve().parents[1] / "vqa" / "water.flac"
+            run([a.ffmpeg, "-v", "error", "-n", "-f", "lavfi", "-i",
+                 "testsrc2=size=640x360:rate=24:duration=10", "-i", str(water),
+                 "-c:v", "libx264", "-threads", "2", "-c:a", "pcm_s16le", a.src])
+            return generate(a, ap)
+    a.size = a.size or "1280x720"
+    if a.start is None:
+        a.start = 6.5
+    generate(a, ap)
+
+
+def generate(a, ap):
     ff = a.ffmpeg
     if not math.isfinite(a.start) or a.start < 0 or a.dur != 10:
         ap.error("Use a non-negative start and the fixed 10-second case duration.")
@@ -119,9 +140,11 @@ def main():
             raise SystemExit("Could not decode the source clip")
 
     def write_video(name, transform):
+        # Both inputs have fixed length. FFmpeg 6 can drop the last buffered
+        # pictures when -shortest is used with a copied AAC stream.
         enc = subprocess.Popen([ff, "-n", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
                                 "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", o("base.mp4"),
-                                "-map", "0:v", "-map", "1:a:0", *venc, "-c:a", "copy", "-shortest", o(name)],
+                                "-map", "0:v", "-map", "1:a:0", *venc, "-c:a", "copy", o(name)],
                                stdin=subprocess.PIPE)
         state = {}
         count = 0
@@ -171,7 +194,7 @@ def main():
         if p.returncode:
             raise SystemExit(f"写音频失败：{name}")
         run([ff, "-n", "-loglevel", "error", "-i", o("base.mp4"), "-i", wav, "-map", "0:v", "-map", "1:a",
-             "-c:v", "copy", *aenc, "-shortest", o(name)])
+             "-c:v", "copy", *aenc, o(name)])
         os.remove(wav)
 
     c = au.copy(); c[4 * SR:5 * SR] *= 10 ** (24 / 20)

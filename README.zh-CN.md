@@ -6,7 +6,19 @@
 
 ![离线报告实截。帆船在第 47 帧和第 49 帧正常显示，第 48 帧整幅变白。](docs/flash-example.png)
 
-内置示例总共 4 秒。第 2 秒有一帧白屏，只持续约 42 毫秒。示例不会自动播放。
+**让 AI 审片。** 让 Codex、Claude Code 打开你的项目，或把视频放进能执行命令的 Muse 云电脑。告诉它哪个是初版、哪个是新版，附上[审片技能](skill/SKILL.md)，把这句话发给它。
+
+> 请按说明安装工具，先查初版，再带着问题单对比新版。每处给时间和前后证据，另列原定修改范围外的变化和没查完的地方，保留原片。
+
+只用普通聊天窗口时，也可以把简报和选出的图交给能看图的助手。工具本身不调模型。助手执行命令、看图、听声音和回复仍可能占用额度。
+
+**当前源码快速试用。** 已装 uv 的电脑，在干净的源码目录执行一条命令。首次会下载依赖，在支持的平台上自带 FFmpeg。
+
+```sh
+uvx --from ".[ffmpeg]" vqa demo
+```
+
+打开 `demo/report.html`。四秒示例在第 2 秒闪白一帧，2.6 到 3.4 秒海浪声中断。听完再看 `demo/comparison/report.md` 里的新旧试听链接。海浪声是随包提供的合成环境声。播放器不支持 ALAC 时可直接听报告里的 WAV。加 `--silent` 可复现原版无声示例。加 `--lang en` 出英文报告。旧版 0.2.0 下载包仍是无声示例和中文报告。
 
 **免安装试看**　从[发布页](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.2.0)下载 `video-qa-kit-0.2.0.zip` 并解压。用读屏软件先听 `example/brief.txt`，或在浏览器打开 `example/report.html` 看原帧。再读 `example/comparison/report.md`，核对新版同一位置的结果。
 
@@ -45,9 +57,19 @@ vqa --version
 vqa demo --out demo
 ```
 
-Windows 未纳入持续集成测试。使用 PowerShell 时，前两条命令换成 `py -m venv .venv` 和 `.\.venv\Scripts\Activate.ps1`。找不到 FFmpeg 时可设置环境变量 `FFMPEG`，值为可执行文件的完整路径。也可以用 `python -m vqa` 代替 `vqa`。
+手动测试矩阵已加入 Windows，仍待实机验证。使用 PowerShell 时，前两条命令换成 `py -m venv .venv` 和 `.\.venv\Scripts\Activate.ps1`。找不到 FFmpeg 时可设置环境变量 `FFMPEG`，值为可执行文件的完整路径。也可以用 `python -m vqa` 代替 `vqa`。
 
 打开 `demo/report.html` 看白屏前后，再读 `demo/comparison/report.md`。对照报告会说明新版同一处的白屏检测是否还会触发。两版都保存在本地。每次审新片时另用空目录。补图和写报告时沿用本次审片目录。
+
+简报先列复核人已判定的修改项，再按优先看、建议看、可后看排序。时间线保持原片顺序。优先级只决定先看哪里，不代替交付判断。`demo`、`probe`、`review`、`diff` 和 `report` 均可选 `--lang en` 或 `--lang zh`，审片人写下的原文保留。
+
+| 复核顺序 | 默认项目 |
+| --- | --- |
+| 优先看 | 闪白、掉帧、时间戳异常、削波、相对参考音轨偏移超过 5 毫秒 |
+| 建议看 | 黑场、定格、静音、多帧重复 |
+| 可后看 | 单帧重复 |
+
+复核时 `fix` 排在最前，`decide` 放在建议看，`dismiss` 的依据保留在疑点去向里。没有看过的地方不会自动通过。
 
 ## 审自己的片子
 
@@ -70,7 +92,7 @@ vqa queue out
 | `deep` | 细查动作和局部 | 240 | 40 |
 | `pro` | 重要作品另请独立审片人 | 240 | 初审 40，复核 8 |
 
-程序不启动模型或分身。可用 `--max-images` 压低合计上限。每批开图前查 `queue`。首次用 `out/review.template.json` 复制出 `out/review.json`，已有记录就沿用。把实际看过的相对路径填进 `seen`。图片、文字和音视频各有成本，张数只是控制工作量的办法。要把一批图交给助手，可以只给它以下命令导出的目录。
+程序不启动模型或分身。可用 `--max-images` 压低合计上限。每批开图前查 `queue`。实际看过第一张概览后可用 `vqa record out --source human --seen first/sheet-001.png` 登记，之后沿用 `out/review.json`。没有其他动作或疑点时直接运行 `vqa focus cut.mp4 --work out`，不用另写两份清单。把实际看过的相对路径填进 `seen`。图片、文字和音视频各有成本，张数只是控制工作量的办法。要把一批图交给助手，可以只给它以下命令导出的目录。
 
 ```sh
 vqa review cut.mp4 --mode quick --max-images 6 --out quick-check

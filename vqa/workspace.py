@@ -12,7 +12,7 @@ from .media import Timeline, decode, fingerprint, write_json
 from .records import load_object, local, require_hash
 
 
-def export_pages(ff, video, t, data, out, *, detail=False, suspects=()):
+def export_pages(ff, video, t, data, out, *, detail=False, suspects=(), detections=()):
     overview = set(data["overview"])
     indices = [r["frame"] for r in data["frames"] if (r["frame"] not in overview) == detail]
     whole = [0, 0, t.width, t.height]
@@ -39,6 +39,16 @@ def export_pages(ff, video, t, data, out, *, detail=False, suspects=()):
         index["contexts"].append(group)
         groups[tuple(crop)].append((f"context-{i+1:03d}", ns, group["sheets"]))
     if detail:
+        # Reuse only budgeted frames. Keep the detector's own IDs even when
+        # audio was omitted from the sampling plan or an event was skipped.
+        index["events"] = []
+        for i, item in enumerate(detections, 1):
+            ns = [int(key[6:-4]) for key in item["evidence"] if key.startswith("frame-")]
+            if len(ns) < 2 or not planned.issuperset(ns):
+                continue
+            event = dict(id=f"probe:{i}", sheets=[])
+            index["events"].append(event)
+            groups[tuple(whole)].append((f"event-{i:03d}", ns, event["sheets"]))
         for i, signal in enumerate(data.get("signals", []), 1):
             if signal["selected"]:
                 group = dict(signal, sheets=[])
@@ -64,11 +74,12 @@ def review(ff, args, out):
         raise ValueError("The video changed during the scan")
     (out / "probe").mkdir()
     findings["viewing"] = config
-    probe.export(ff, video, t, findings, out / "probe")
+    lang = getattr(args, "lang", "zh")
+    probe.export(ff, video, t, findings, out / "probe", lang)
     if not guided:
         if fingerprint(video) != digest:
             raise ValueError("The video changed during export")
-        report.export(out, out, None)
+        report.export(out, out, None, lang)
         print("Local measurements only. Read brief.txt. No viewing queue or model calls.")
         return
     items = [f for f in findings["findings"] if f["type"] != "av_offset"
@@ -91,7 +102,7 @@ def review(ff, args, out):
     if fingerprint(video) != digest:
         raise ValueError("The video changed during export")
     write_json(out / "review.template.json", report.template(digest))
-    report.export(out, out, None)
+    report.export(out, out, None, lang)
     print(f"{len(index['sheets'])} overview sheets, {len(index['frames'])} frames, "
           f"{len(items)} planning cues. {config['mode']}: {config['total']} images maximum. "
           "Use vqa queue to plan viewing. No model was called.")
@@ -174,7 +185,8 @@ def focus(ff, args, out):
     if (data["overview"] != initial.get("overview")
             or data["overview"] != [row.get("frame") for row in first["frames"]]):
         raise ValueError("The first-pass overview has changed")
-    index = export_pages(ff, video, t, data, out, detail=True, suspects=suspects)
+    index = export_pages(ff, video, t, data, out, detail=True, suspects=suspects,
+                         detections=load_object(local(work, "probe/findings.json"))["findings"])
     if fingerprint(video) != digest:
         raise ValueError("The video changed during export")
     write_json(out / "plan.json", data)

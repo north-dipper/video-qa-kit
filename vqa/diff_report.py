@@ -2,6 +2,109 @@
 import html
 import re
 
+from .english import LABELS
+
+VERDICTS = {
+    "新版没有覆盖原区间。": "The new edit does not cover this interval.",
+    "需按原问题复看，画面差值不能证明内容是否修好。": "Recheck the content. A change alone does not establish a fix.",
+    "缺少可对照的音轨。": "A soundtrack is missing.",
+    "音轨没有覆盖原区间。": "The soundtrack does not cover this interval.",
+    "原片在这段没有复现该项检测。": "The original detection could not be reproduced.",
+    "新版同一时间段仍触发相同检测。": "The same check still triggers in this interval.",
+    "新版在原缺口的各个预期时间点均有画面。": "All previously missing presentation slots now have a frame.",
+    "两版时间线不同，需确认动作位置。": "Timelines differ. Verify the position of the action.",
+    "原片触发此检测，新版同一时间段已不再触发。": "The old cut triggered this check. The new cut no longer does.",
+}
+
+
+def english_markdown(data):
+    """Localize program-owned text, preserving external observations verbatim."""
+    def time(r):
+        return f"{r[0]:.4f}–{r[1]:.4f} s"
+
+    def pairs(row):
+        for pt in row["points"]:
+            x,y,w,h = pt["block"]
+            col = int(3 * (x+w/2) / data["grid"][0])
+            line = int(3 * (y+h/2) / data["grid"][1])
+            position = ("top", "middle", "bottom")[line]+" "+("left", "center", "right")[col]
+            alt = (f"Left, old frame {pt['old_frame']} at {pt['old_time']:.4f} s, luma {pt['old_luma']:.2f}. "
+                   f"Right, new frame {pt['new_frame']} at {pt['new_time']:.4f} s, luma {pt['new_luma']:.2f}. ")
+            alt += (f"Peak block difference {pt['block_delta']:.2f} at {position}." if pt["block_delta"]
+                    else "Thumbnails match.")
+            lines.append(f"![{alt}]({pt['file']})")
+
+    common = data["common_segment"]
+    lines = ["# Revision check", f"Nearest playback times over {time(common)}. "
+             "Retiming and reordered shots are not tracked. Review movement and sync separately."]
+    for label in ("old","new"):
+        cut = data[label]
+        lines.append(f"{label.capitalize()} cut {cut['sha256'][:8]} · {cut['frame_count']} frames · "
+                     f"{time([cut['start_s'], cut['end_s']])}. Sections outside the overlap are not compared.")
+    if data["findings"]:
+        lines.append("## Previous issues")
+    for i, row in enumerate(data["findings"], 1):
+        row["verdict"] = VERDICTS[row["verdict"]]
+        if row.pop("measurement", False):
+            row["reason"] = LABELS.get(row["type"], row["type"])
+        interval = f"{len(row['frames'])} sampled frames" if "intervals" in row else time(row["segment"])
+        lines.extend([f"### {i}. {row['status'].capitalize()} · {interval}",
+                      plain(row["reason"] or row["type"]), row["verdict"]])
+        pairs(row)
+    lines.append("## Sound")
+    sound, masters = data["audio"], data["mixes"]
+    if masters:
+        lines.append(f"Lossless mixes at {masters['sample_rate']} Hz. Sample counts "
+                     f"{masters['samples'][0]} and {masters['samples'][1]}. {masters['state'].capitalize()}.")
+        for row in masters["changes"]:
+            row["reason"] = f"{row['changed_samples']} changed sample positions."
+            a,b = row["evidence"]
+            lines.append(f"{time(row['segment'])} · {row['reason']} [Old mix]({a}) · [New mix]({b})")
+    else:
+        lines.append("No paired lossless mixes supplied.")
+    lines.append({"added": "Soundtrack added.", "removed": "Soundtrack removed.",
+                  "absent": "Neither cut has audio.", "channel_change": "Channel count changed. Comparison skipped.",
+                  "unchanged": "Decoded 48 kHz 16-bit samples match.", "below_threshold": "Below review threshold.",
+                  "review": "Listen to the differences. Their cause is unclear.",
+                  "shifted": "No clear local changes after alignment.", "changed": "Soundtrack changed."}[sound["state"]])
+    offset = sound.get("offset_ms")
+    if offset:
+        lines.append(f"New audio is {abs(offset):g} ms {'late' if offset > 0 else 'early'}. "
+                     f"Compared {sound['overlap_s']:.3f} s after alignment.")
+    elif "offset_ms" in sound and offset is None:
+        lines.append("Offset unknown. Compared original timestamps.")
+    if sound.get("length_change"):
+        lines.append(f"Duration changed from {sound['duration_s'][0]:.3f} to {sound['duration_s'][1]:.3f} s.")
+    if limits := sound.get("limits"):
+        lines.append(f"100 ms windows. Strong differences require −40 dBFS and a level change of at least "
+                     f"1 dB or a relative difference within {abs(limits['strong_relative_db']):g} dB. "
+                     "Quiet or short changes may be missed. Check lossless mixes for subtle edits.")
+        if limits["high_residual"]:
+            lines.append("Widespread residuals may result from encoding. Listen to the original mixes.")
+    events = sound["changes"] + sound.get("candidates", [])
+    for row in sorted(events, key=lambda r:r["segment"][0]):
+        a,b = row["evidence"]
+        row["reason"] = ("Listen to confirm." if row["type"] == "audio_candidate" else
+                         f"Peak 100 ms difference {row['peak_rms_dbfs']:g} dBFS.")
+        when = time(row["segment"])
+        if offset:
+            when += " → " + time(row["new_segment"])
+        outside = " Outside prior audio issues." if data["findings"] and row["outside_issues"] else ""
+        lines.append(f"{when} · {row['reason']}{outside} [Old audio]({a}) · [New audio]({b})")
+    lines.append("## Picture changes")
+    if not data["changes"]:
+        lines.append("No further changes reached the threshold in the shared interval.")
+    for i,row in enumerate(data["changes"], 1):
+        start,end = row["frames"]
+        a,b = row["new_frames"]
+        row["reason"] = f"{end-start+1} old and {b-a+1} new frames."
+        lines.append(f"### Change {i} · {time(row['segment'])} · {row['reason']}")
+        if data["findings"] and row["outside_issues"]:
+            lines.append("Outside prior visual issues (may be intentional) — " +
+                         ", ".join(map(time, row["outside_issues"])))
+        pairs(row)
+    return "\n\n".join(lines)+"\n"
+
 STATUS = {"fixed": "已修复", "present": "仍存在", "unconfirmed": "无法确认"}
 SOUND = {"added": "新版增加了音轨。", "removed": "新版移除了音轨。",
          "absent": "两版都没有音轨。", "channel_change": "声道数改变，未逐点比较。",

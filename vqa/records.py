@@ -115,6 +115,7 @@ class Packet:
         self.overview = []
         self.detail = []
         self.contexts = {}
+        self.events = {}
         self.selections = {}
         self.times = {}
         self.suspects = {}
@@ -229,6 +230,18 @@ class Packet:
                 self.detail.append(key)
         if indexed != set(frames):
             raise ValueError(f"Media does not cover the frame index in {folder}")
+        for event in array(data.get("events", []), "events"):
+            ident = event["id"]
+            if folder != "second" or ident in self.events or ident not in self.candidates:
+                raise ValueError("Unexpected detector context")
+            keys = [add(page, page["frames"]) for page in event["sheets"]]
+            ns = [n for key in keys for n in self.assets[key]["frames"]]
+            expected = [n for key in self.candidates[ident]["evidence"] for n in self.assets[key]["frames"]]
+            whole = [0, 0, self.video["width"], self.video["height"]]
+            if (not ns or ns != expected or not set(ns) <= indexed | self.selections["first"]
+                    or any(self.assets[key].get("crop") != whole for key in keys)):
+                raise ValueError("Detector context must match planned whole frames")
+            self.events[ident] = keys
         for c in array(data.get("contexts", []), "contexts"):
             if folder != "second" or c["id"] in self.contexts:
                 raise ValueError("Unexpected context sheet")

@@ -4,11 +4,25 @@
 
 Find a one-frame flash, see exactly where it happened, and check the same moment after the next edit. Video QA Kit scans local video and audio, collects evidence by frame number, and builds an offline report. Review it yourself or give selected frames to an assistant. The CLI makes no model calls or uploads.
 
-Reports and the included review skill are written in Chinese. The CLI help, command names and JSON field names are in English. A reviewer can supply observations in any language.
+**Using an assistant?** Open the folder with both cuts in Codex or Claude Code, or put them in a cloud workspace that can run Python and FFmpeg. Give your assistant the [review instructions](skill/SKILL.md) and tell it which version came first. For example:
+
+> Check the first cut, then compare the second cut against its findings. Show the timestamp and before/after evidence for each issue. Flag any additional changes and tell me what you couldn't check. Leave the videos untouched.
+
+The command runs locally in that workspace. Your assistant may charge for its own work. For a chat that can only open attachments, share the short report and selected frames. The skill is in Chinese. Use `--lang en` for English reports in the current source. Reviewer notes retain their original language.
 
 ![The sailboat is visible in frames 47 and 49. Frame 48 is white.](docs/flash-example.png)
 
 **Try the report without installing anything.** Download `video-qa-kit-0.2.0.zip` from the [release page](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.2.0). Extract it and open `example/report.html` in a browser, or read `example/brief.txt` with a screen reader. Open `example/comparison/report.md` to check the same frame in the revised cut.
+
+## Try the current source with uv
+
+From a clean checkout, with uv installed, run:
+
+```sh
+uvx --from ".[ffmpeg]" vqa demo --lang en
+```
+
+The first run downloads dependencies, including a bundled FFmpeg on supported platforms. Open `demo/report.html` and `demo/comparison/report.md`. If the directory exists, add `--out another-demo`. This command uses the local source, not a package on PyPI. The previous 0.2.0 download above has a silent example and Chinese output.
 
 ## What we have tested
 
@@ -35,19 +49,27 @@ python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install .
 vqa --version
-vqa demo --out demo
+vqa demo --out demo --lang en
 ```
 
-Windows is outside the CI matrix. In PowerShell, replace the first two commands with `py -m venv .venv` and `.\.venv\Scripts\Activate.ps1`.
+Windows is in the manual test matrix. A successful Windows run has yet to be verified. In PowerShell, replace the first two commands with `py -m venv .venv` and `.\.venv\Scripts\Activate.ps1`.
 
-The demo generates a silent four-second scene and a second cut. The first cut contains a single white flash at 2 seconds. Nothing plays automatically. Open `demo/report.html` to see the neighboring frames, then check `demo/comparison/report.md`. The detector finds the flash in the first cut and no longer finds it in the second.
+In the four-second demo, frame 48 turns white at 2 s and the water goes quiet at 2.6–3.4 s. Both effects disappear in the second cut. Listen to the WAV excerpts in the report, even if your player cannot decode the lossless ALAC track. Nothing plays automatically. Add `--silent` for the original picture-only exercise. The water sound is generated ambience, bundled with the package.
+
+| Review order | Default events |
+| --- | --- |
+| Check first | White flashes, missing frames, timestamp issues, clipping, reference offsets above 5 ms |
+| Review | Black frames, freezes, silence, repeated sequences |
+| Lower priority | A single repeated frame |
+
+A reviewer can request a fix, defer the decision or dismiss a finding with evidence. Priority alone never certifies a cut.
 
 ## Check your own video
 
 Replace `cut.mp4` with your source file. Use a fresh output folder for each cut. Keep that folder for the rest of the review.
 
 ```sh
-vqa review cut.mp4 --out out
+vqa review cut.mp4 --out out --lang en
 vqa queue out
 ```
 
@@ -72,7 +94,11 @@ The CLI never starts a model. Use `vqa review cut.mp4 --mode local --out scan` f
 
 `--budget` limits unique planned frames. Use `--max-images` to lower the combined image allowance. These are per workspace. Repeated calls, text, audio, video and the provider's image scaling affect actual consumption. The CLI cannot enforce an account limit.
 
-For the standard review, copy `out/review.template.json` to `out/review.json` once. Keep existing records. Run `vqa queue out --limit 4` before opening pictures. Add `--out batch` to export only the selected PNGs and list. After each batch, append the paths actually viewed to `seen` in `out/review.json`. The next queue uses these receipts. Copying a batch does not record views. The queue skips fully repeated coverage and identical static detail pages, leaving the evidence on disk. A skipped frame never counts as viewed.
+After opening the first sheet, log it with `vqa record out --source human --seen first/sheet-001.png`. An assistant uses `ai:MODEL` with its actual name. The command creates or extends `review.json`. Never overwrite an existing review. If there are no extra actions or suspicions, run `vqa focus cut.mp4 --work out` without writing any other JSON. The next queue includes contact sheets for detected events when their context fits in the frame budget.
+
+The brief puts requested fixes first, then high, normal and low review priorities. The timeline keeps chronological order. Priority never approves an edit. `demo`, `probe`, `review`, `diff` and `report` accept `--lang en`. The final report inherits the scan language unless overridden.
+
+Run `vqa queue out --limit 4` before opening pictures. Add `--out batch` to export only the selected PNGs and list. After each batch, append the paths actually viewed to `seen` in `out/review.json`. The next queue uses these receipts. Copying a batch does not record views. The queue skips fully repeated coverage and identical static detail pages, leaving the evidence on disk. A skipped frame never counts as viewed.
 
 For pro mode, run `vqa peer out --out check` after focus. Only give the independent reviewer the shuffled `check/images/` folder. Keep `key.json` to map aliases to the original paths. Record the second reader's `peer.source`, `peer.seen`, `peer.note` and boolean `peer.agree` in the main review JSON. Missing or dissenting peer review blocks approval. The program cannot authenticate independence.
 

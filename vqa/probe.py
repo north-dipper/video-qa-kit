@@ -12,6 +12,19 @@ def runs(mask):
     return zip(edges[::2], (stop - 1 for stop in edges[1::2]))
 
 
+def priority(item):
+    """Viewing order only. A detector never decides whether to change the edit."""
+    kind = item["type"]
+    if item.get("action") == "decide":
+        return "normal"
+    if item.get("action") == "fix" or kind in {
+            "clipping", "dropped_frame", "timestamp_order", "timestamp_gap", "av_offset", "flash_frame"}:
+        return "high"
+    if kind == "duplicate_frame" and len(item["frames"]) == 1:
+        return "low"
+    return "normal"
+
+
 def finding(kind, start, end, frames, reason, **extra):
     return dict(segment=[round(float(start), 7), round(float(end), 7)], type=kind,
                 frames=frames, reason=reason, source="program", status="pending",
@@ -184,7 +197,8 @@ def report(data):
         if len(ns) > 1:
             ids += f"–{ns[-1]}"
         a, b = item["segment"]
-        lines.extend([f"### {a:.4f}–{b:.4f} 秒 {ids}", "", item["reason"], ""])
+        rank = {"high": "优先看", "normal": "建议看", "low": "可后看"}[priority(item)]
+        lines.extend([f"### {a:.4f}–{b:.4f} 秒 {ids} · {rank}", "", item["reason"], ""])
         for path in item["evidence"]:
             if path.endswith(".wav"):
                 lines.append(f"[试听从 {item['audio_start_s']:.3f} 秒开始的原声]({path})")
@@ -226,20 +240,28 @@ def scan(ff, video, reference=None, *, signals=False):
     if "av_offset" not in checked:
         unchecked.append("av_offset")
     items.sort(key=lambda i: i["segment"][0])
+    for item in items:
+        item["priority"] = priority(item)
     return t, data
 
 
-def export(ff, video, t, data, out):
+def export(ff, video, t, data, out, lang="zh"):
+    from . import english
+    data["lang"] = lang
+    if lang == "en":
+        for row in data["findings"]:
+            row["reason"] = english.describe(row)
     evidence(ff, video, t, data["findings"], out)
     paths = {p for item in data["findings"] for p in item["evidence"]}
     data["hashes"] = {p: fingerprint(out / p) for p in sorted(paths)}
     data["frame_times"] = {p: round(float(t.times[int(p[6:-4])]), 9)
                            for p in sorted(paths) if p.endswith(".png")}
     write_json(out / "findings.json", data)
-    (out / "report.md").write_text(report(data), encoding="utf-8")
+    body = english.probe_markdown(data) if lang == "en" else report(data)
+    (out / "report.md").write_text(body, encoding="utf-8")
 
 
 def run(ff, args, out):
     t, data = scan(ff, args.video, args.reference)
-    export(ff, args.video, t, data, out)
+    export(ff, args.video, t, data, out, args.lang)
     print(f"{t.count} frames, {len(data['findings'])} review candidates, {len(data['cuts'])} possible cuts")

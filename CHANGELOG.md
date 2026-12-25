@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## Unreleased · 0.3.0
+
+- Added English reports, an audible dropout and repair in the demo, an offline test source, and a Windows lane in the manual matrix.
+- Added `vqa record` for explicit viewing receipts, prioritized measurement context sheets, and optional image-only demos via `--silent`.
+- Added a `video-qa-kit` console alias for uvx and detection of the optional imageio-ffmpeg wheel.
 
 - Split quiet residuals from an adjacent loud change after an abrupt drop on both measurement scales. Sustained quieter differences remain eligible for review.
 - Build test variants from the same ten-second PCM reference. Preserve compressed audio across visual edits and label separate clipping bursts individually.

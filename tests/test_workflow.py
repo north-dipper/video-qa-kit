@@ -308,15 +308,75 @@ class Workflow(unittest.TestCase):
             self.submit(data, f"altered-{name}", code=1)
             asset.write_bytes(original)
 
+    def test_record_uses_event_frames_and_cannot_invent_views(self):
+        folder = self.work/"limited"
+        self.cli("review", self.flash, "--mode", "quick", "--max-images", 2, "--out", folder)
+        self.cli("focus", self.flash, "--work", folder)
+        first, event = json.loads(self.cli("queue", folder).stdout)["next"]
+        self.assertEqual(event["reason"], "probe:1")
+        self.assertEqual(read(folder/"second/index.json")["events"][0]["sheets"][0]["frames"], [29,30,31])
+        self.cli("record", folder, "--source", "human", "--seen", first["path"])
+        receipt = folder/"review.json"
+        old = receipt.read_bytes()
+        decision = ["--probe", "probe:1", "--action", "fix", "--reason", "Interrupted motion",
+                    "--evidence", event["path"]]
+        for invalid in (decision, ["--seen", "../x.png"], ["--source", "ai:test"]):
+            self.cli("record", folder, *invalid, code=1)
+            self.assertEqual(receipt.read_bytes(), old)
+        self.cli("record", folder, "--seen", event["path"], *decision)
+        self.assertFalse(json.loads(self.cli("queue", folder).stdout)["next"])
+        self.cli("record", folder, *decision, code=1)
+        self.cli("report", folder, "--require-ready", code=3)
+        result = read(folder/"final/report.json")
+        self.assertEqual(result["decision"], "fix")
+        self.assertEqual(result["findings"][0]["frames"], [30])
+        self.assertEqual(result["coverage"]["images"], 2)
+        self.assertEqual(result["findings"][0]["priority"], "high")
+        self.assertIn("visual_semantics", result["unchecked"])
+
+    def test_record_audio_and_intentional_transition(self):
+        folder = self.work/"sound"
+        self.cli("review", self.sound, "--out", folder, "--lang", "en")
+        audio = read(folder/"report.json")["findings"][0]["evidence"][0]
+        self.cli("record", folder, "--source", "human", "--heard", audio,
+                 "--probe", "probe:1", "--reason", "Unexpected gap", "--action", "fix", "--evidence", audio)
+        self.cli("report", folder)
+        out = read(folder/"final/report.json")
+        self.assertEqual(out["lang"], "en")
+        self.assertEqual(out["findings"][0]["frames"], [])
+        self.assertNotIn("source", out["reviewer"]["heard"])
+        self.cli("record", self.work, "--source", "human", "--seen", *self.proof,
+                 "--probe", "probe:1", "--reason", "Matches storyboard", "--action", "dismiss",
+                 "--evidence", *self.proof)
+        self.cli("report", self.work, "--require-ready", code=3)
+        out = read(self.work/"final/report.json")
+        self.assertEqual(out["findings"], [])
+        self.assertEqual(out["decision"], "review")
+
+    def test_english_and_silent_demo(self):
+        out = self.work/"english"
+        self.cli("demo", "--out", out, "--lang", "en", "--silent")
+        self.assertFalse(read(out/"report.json")["video"]["has_audio"])
+        self.assertEqual(read(out/"comparison/diff.json")["audio"]["state"], "absent")
+        self.assertIn('lang="en"', (out/"report.html").read_text(encoding="utf-8"))
+        for name in ["report.md", "report.html", "brief.txt", "probe/report.md", "comparison/report.md"]:
+            self.assertNotRegex((out/name).read_text(encoding="utf-8"), r"[\u4e00-\u9fff]")
+        self.assert_portable(out)
+
     def test_bundle_and_demo(self):
         out = self.work/"demo"
         self.cli("demo", "--out", out)
         self.assert_portable(out)
-        flash, = read(out/"report.json")["findings"]
+        flash, silence = read(out/"report.json")["findings"]
         self.assertEqual((flash["type"], flash["frames"]), ("flash_frame", [48]))
+        self.assertEqual(silence["type"], "silence")
+        for got, expected in zip(silence["segment"], [2.6, 3.4]):
+            self.assertAlmostEqual(got, expected, delta=.01)
         diff = read(out/"comparison/diff.json")
-        self.assertEqual([x["status"] for x in diff["findings"]], ["fixed"])
-        self.assertEqual(diff["audio"]["state"], "absent")
+        self.assertEqual([x["status"] for x in diff["findings"]], ["fixed","fixed"])
+        self.assertEqual(diff["audio"]["state"], "changed")
+        self.assertEqual([x["segment"] for x in diff["audio"]["changes"]], [[2.6, 3.4]])
+        self.assertFalse(diff["findings"][1]["points"])
         skill = self.work/"video-review"
         self.cli("skill", "--out", skill)
         self.assertTrue((skill/"SKILL.md").is_file())

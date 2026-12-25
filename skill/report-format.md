@@ -1,6 +1,6 @@
 # 审片人记录
 
-先把 `review.template.json` 复制为同目录的 `review.json`。保留原片的 `sha256`，填写 `source` 和你实际做的检查。下面是填写示意，不能照抄其中的结论、路径和编号。
+用 `vqa record` 登记后直接沿用 `review.json`。手写且还没有记录时才复制 `review.template.json`，不要覆盖进度。保留原片的 `sha256`，填写 `source` 和你实际做的检查。下面是填写示意，不能照抄其中的结论、路径和编号。
 
 ```json
 {
@@ -48,7 +48,7 @@
 - `scope_notes` 写约定范围和方法，例如只核单声道版本。影响交付但还没查清的事写入 `unchecked`，会阻止通过。程序分别统计看过整幅和只看过局部的帧号，无须手算。
 - `approve` 默认保持 `false`。只有你明确同意交付时才填 `true`。要看完整套概览、处理完候选和疑点、核对未查范围。有声片还要听过整段声音并复核音画。确实听过整轨且在其中核过一段声音时，`heard` 可只写 `["source"]`，证据仍能引用相应的体检 WAV。没有参考音轨时，仍须说明未测相对偏移。
 
-运行 `python -m vqa report out`。已有最终报告时保留旧版，用 `--out out/final-2` 另存。报告的 `decision` 为 `fix`、`review` 或 `ready`。程序根据审片记录做一致性检查，无法替你证明看过什么。
+运行 `vqa report out`。已有最终报告时保留旧版，用 `--out out/final-2` 另存。报告的 `decision` 为 `fix`、`review` 或 `ready`。程序根据审片记录做一致性检查，无法替你证明看过什么。
 
 ## 专业档的独立复核
 

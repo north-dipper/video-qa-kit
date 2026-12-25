@@ -2,6 +2,10 @@
 
 拿一条本地视频练习时，先确认有权查看和分享其中的内容。命令行不上传素材、不调用模型、不需要密钥。每个输出目录都要是新建或空的。以下示例把工作目录叫作 `out`。
 
+## 快速登记
+
+程序标出的事件不用重抄。无额外动作和疑点时，两份首轮清单都能省略。`focus` 会把预算内已有的故障前后帧放在同一张图中。`queue` 只推荐图片，不代填观看记录。`record` 接受 `--seen`、`--heard`、`--checked` 和 `--unchecked`。处理一条程序候选还需 `--probe`、`--action`、`--reason` 和 `--evidence`，例如见[技能说明](../skill/SKILL.md)。程序只补齐测量字段，交付仍需明确复核。局部补图先用 `--sheet 3 --no-stills`。只有看不清时，才另存单帧放大。
+
 ## 1. 体检与概览
 
 ```sh
@@ -22,7 +26,7 @@ vqa review cut.mp4 --out out
 只做程序检测用 `--mode local`，完整解码并导出技术证据后就可以结束。没有概览、补图计划和助手审片记录。余下各节适用于需要看图的四档。
 
 1. 按[档位表](../README.zh-CN.md)选模式。`--max-images N` 限制初审及复核合计名额，不能高于所选档位。专业档至少两张，先为独立复核分配总数的五分之一，向下取整、最少 1 张、最多 8 张。例如总数 20 时初审 16 张，复核 4 张。
-2. 从 `review.template.json` 复制一份 `review.json`，不覆盖旧记录。执行 `vqa queue out --limit 4` 查看下一批，或加 `--out handoff-1` 只复制这一批图及清单。相对路径按工作目录计算。每看完一批，把实际打开的路径追加到 `seen` 再取下一批。可用 `--review` 读取另存的部分记录。原片摘要必须匹配。
+2. 实际看过后可用 `vqa record out --source human --seen first/sheet-001.png` 登记，首次创建记录，后续追加。手动填写时才从 `review.template.json` 复制一份 `review.json`，不覆盖旧记录。执行 `vqa queue out --limit 4` 查看下一批，或加 `--out handoff-1` 只复制这一批图及清单。相对路径按工作目录计算。每看完一批，把实际打开的路径追加到 `seen` 再取下一批。可用 `--review` 读取另存的部分记录。原片摘要必须匹配。
 3. 每位审片人按不同的 PNG 路径计数，拼图也算一张，补图同样计入。两人查看同一文件各算一次。复制和列出清单不消耗名额，不会自动更新记录。未登记的重复请求仍可能被模型计费。达到上限后队列停止给图，手动超出的记录仍保留并在报告内标明。
 4. `next` 只含建议打开的图片。`usage` 记录已看张数、总像素、剩余和超出数，`next_pixels` 是下一批原图总像素。实际模型可能会缩放或切块。音频、视频、文字、缓存和多轮问答的用量另算，工具不读账号余额。`deferred` 是本批还没排上的图片数。若还有名额，可以继续取下一批。没有下一张图也不等于没有问题。
 
@@ -80,7 +84,7 @@ vqa queue out --limit 4
 日常审片还可以补取原始像素、局部慢放或原声。每次指定不同的 `out/extra/<名称>`，报告会读取这些目录下的 `index.json`。这些额外的帧不受两个采样阶段的名额限制。如果有总看图或原片帧数上限，要把所有途径的实际观看量一起计入。
 
 ```sh
-vqa frames cut.mp4 --frames 36-41 --crop 40,20,260,180 --scale 2 --sheet 3 --out out/extra/cup
+vqa frames cut.mp4 --frames 36-41 --crop 40,20,260,180 --no-stills --sheet 3 --out out/extra/cup
 vqa frames cut.mp4 --from 1 --to 2 --no-stills --clip --slow 4 --audio --out out/extra/sound
 ```
 

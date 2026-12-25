@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from . import audio, budget, compare, frames, mixes, probe
-from .diff_report import markdown
+from .diff_report import markdown, english_markdown
 from .media import decode, fingerprint, write_json
 
 
@@ -65,6 +65,8 @@ def read_issues(path, old):
             b = t.stop(max(0, int(t.times.searchsorted(a + 1e-7, side="right")) - 1))
         item = probe.finding(str(obj.get("type", "visual")), a, b, ns,
                              str(obj.get("reason", "")), issue_id=obj.get("id", i))
+        if obj.get("source") == "program" and obj.get("status") == "pending":
+            item["measurement"] = True
         # A list of isolated frames does not claim the entire intervening scene.
         if "segment" not in obj and "time" not in obj and len(ns) < ns[-1] - ns[0] + 1:
             item["intervals"] = [[float(t.times[n]), t.stop(n)] for n in ns]
@@ -132,7 +134,7 @@ def review(issues, comp, old, new):
         windows = [comp.window(*r) for r in issue.get("intervals", [issue["segment"]])]
         windows = [w for w in windows if w is not None]
         issue["points"] = []
-        if not windows:
+        if not windows or issue["type"] in SOUND:
             continue
         peak = max((comp.peak(*w) for w in windows), key=lambda i: comp.scores[i])
         ns = issue["frames"]
@@ -283,7 +285,9 @@ def run(ff, args, out):
                 alignment="nearest_pts", common_segment=[float(comp.times[0]), float(comp.end)],
                 block_threshold=compare.BLOCK_THRESHOLD, grid=[compare.WIDTH, compare.HEIGHT],
                 findings=issues, changes=changes, audio=sound, mixes=masters)
+    data["lang"] = getattr(args, "lang", "zh")
+    body = english_markdown(data) if data["lang"] == "en" else markdown(data)
     write_json(out / "diff.json", data)
     write_json(out / "queue.json", budget.comparison(config, issues, changes))
-    (out / "report.md").write_text(markdown(data), encoding="utf-8")
+    (out / "report.md").write_text(body, encoding="utf-8")
     print(f"{len(issues)} previous issues, {len(changes)} visual spans, audio: {sound['state']}")

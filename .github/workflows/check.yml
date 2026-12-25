@@ -21,10 +21,12 @@ jobs:
       matrix:
         os:
           - ubuntu-24.04
+          - windows-2025
           - ${{ inputs.intel && 'macos-15-intel' || 'macos-15' }}
         python: ["3.10", "3.12"]
     env:
       OPENBLAS_NUM_THREADS: "1"
+      PYTHONUTF8: "1"
       OMP_NUM_THREADS: "1"
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
     steps:
@@ -56,6 +58,19 @@ jobs:
           unzip -p "$wheel" imageio_ffmpeg/binaries/ffmpeg-macos-x86_64-v9.0.2 > ffmpeg-bin/ffmpeg
           chmod +x ffmpeg-bin/ffmpeg
           echo "$RUNNER_TEMP/ffmpeg-bin" >> "$GITHUB_PATH"
+      - name: Extract verified FFmpeg on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m pip download --only-binary=:all: --no-deps imageio-ffmpeg==0.8.2
+          $wheel = "imageio_ffmpeg-0.8.2-py3-none-win_amd64.whl"
+          if ((Get-FileHash $wheel -Algorithm SHA256).Hash -ne "c5d528e1daa9c17c71d7a600c31e1a0983ca739a20dd014159b2b7431b0b1ea7") { throw "Unexpected wheel" }
+          python -m zipfile -e $wheel ffmpeg-dist
+          $binary = "ffmpeg-dist/imageio_ffmpeg/binaries/ffmpeg-win-x86_64-v9.0.2.exe"
+          if ((Get-FileHash $binary -Algorithm SHA256).Hash -ne "3256173f3f8bffd7df12227c68adf68025edb1832273a9530688a7bb1ed8edec") { throw "Unexpected executable" }
+          Move-Item $binary ./ffmpeg.exe
+          Add-Content -Path $env:GITHUB_PATH -Value $env:RUNNER_TEMP
       - name: Install from the public source tree
         run: |
           ffmpeg -version
@@ -63,6 +78,7 @@ jobs:
       - name: Run tests without an external clip
         run: python -m unittest discover -s tests -v
       - name: Exercise the installed CLI outside the checkout
+        shell: bash
         working-directory: ${{ runner.temp }}
         run: |
           vqa --version
@@ -72,3 +88,5 @@ jobs:
           test -s demo/brief.txt
           test -s demo/comparison/report.md
           vqa queue demo --limit 1
+          video-qa-kit demo --lang en --out "English example"
+          test -s "English example/probe/audio-0001.wav"

@@ -96,7 +96,8 @@ def followups(suspects, overview, count):
             span = item["search"]
             if (not isinstance(span, list) or len(span) != 2 or
                     any(type(n) is not int or n not in anchors for n in span) or span[0] >= span[1]):
-                raise ValueError(f"{key}: search must be two increasing cited frame numbers")
+                raise ValueError(f"{key}: search must be two increasing cited frame numbers. "
+                                 "Use [first, last] from frames, or omit search for a single event.")
             a, b = span
             # Middle first, then quarters. Only probe the interior, including for tiny gaps.
             for num in (2, 1, 3):

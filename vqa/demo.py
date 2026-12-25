@@ -1,4 +1,4 @@
-"""Offline demo: a silent, original coastal scene and two edits one frame apart."""
+"""Offline demo: an original coastal scene, a white frame and optional lost sound."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -103,13 +103,21 @@ def run(ff, args, out):
             for frame in frames():
                 stream.write(frame.tobytes())
         for dest, vf in [(old, "drawbox=color=white:t=fill:enable='eq(n,48)'"), (new, "null")]:
+            # Use a separate input for both cuts so that video frame numbering stays identical.
+            sound = ["-an"]
+            if not args.silent:
+                af = "aresample=48000,atrim=end=4,asetnsamples=n=480"
+                if dest == old:
+                    af += ",volume=0:enable='gte(t,2.6)*lt(t,3.4)'"
+                sound = ["-i", Path(__file__).with_name("water.flac"),
+                         "-af", af, "-c:a", "alac", "-sample_fmt", "s16p"]
             ff.run("-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", "640x360",
-                   "-framerate", 24, "-i", raw, "-vf", vf, "-an", "-c:v", "libx264",
+                   "-framerate", 24, "-i", raw, *sound, "-vf", vf, "-c:v", "libx264",
                    "-g", 1, "-threads", 2, "-pix_fmt", "yuv420p", "-crf", 15, dest)
     workspace.review(ff, SimpleNamespace(video=old, budget=24, visual_only=True,
-                                         timeline=None, reference=None), out)
+                                         timeline=None, reference=None, lang=args.lang), out)
     comparison = out/"comparison"
     comparison.mkdir()
     diff.run(ff, SimpleNamespace(video=old, new=new, mixes=None,
-                                 issues=out/"report.json"), comparison)
-    print("Demo contains an intentional single white frame. Recheck: comparison/report.md")
+                                 issues=out/"report.json", lang=args.lang), comparison)
+    print("Open report.html or brief.txt, then comparison/report.md.")

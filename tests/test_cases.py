@@ -39,6 +39,25 @@ class FixtureTests(unittest.TestCase):
 
 @unittest.skipUnless((CASES / "answers.json").is_file(), "Generate the case suite first")
 class CaseTests(unittest.TestCase):
+    def test_english_measurements_and_priorities(self):
+        expected = {"flash":"high", "black":"normal", "duplicate":"low", "dropped":"high",
+                    "freeze":"normal", "clipping":"high", "silence":"normal", "av_offset":"high"}
+        for name in ["base", *expected]:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                vqa("review", CASES/(name+".mp4"), "--reference", CASES/"base.wav",
+                    "--lang", "en", "--mode", "local", "--out", root)
+                for file in ("brief.txt", "report.html", "report.md", "report.json", "probe/report.md"):
+                    self.assertNotRegex((root/file).read_text(encoding="utf-8"), r"[\u4e00-\u9fff]")
+                rows = json.loads((root/"report.json").read_bytes())["findings"]
+                self.assertEqual({r["priority"] for r in rows}, {expected[name]} if name in expected else set())
+                if name != "base":
+                    vqa("diff", CASES/(name+".mp4"), CASES/"base.mp4", "--lang", "en",
+                        "--issues", root/"report.json", "--out", root/"revision")
+                    for file in ("report.md", "diff.json"):
+                        content = (root/"revision"/file).read_text(encoding="utf-8")
+                        self.assertNotRegex(content, r"[\u4e00-\u9fff]")
+
     def test_probe_against_answers(self):
         answers = json.loads((CASES / "answers.json").read_text(encoding="utf-8"))
         for case in answers["cases"]:
@@ -67,6 +86,18 @@ class CaseTests(unittest.TestCase):
             self.assertEqual([x["frame"] for x in data["frames"]], [139, 140, 141])
             for x, slot in zip(data["frames"], [139, 141, 142], strict=True):
                 self.assertAlmostEqual(x["time"], slot / 24)
+
+    def test_record_gap_uses_real_neighbors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            w = Path(tmp)
+            vqa("review", CASES / "dropped.mp4", "--out", tmp)
+            item = json.loads((w/"report.json").read_bytes())["findings"][0]
+            vqa("record", w, "--source", "human", "--seen", *item["evidence"], "--probe", "probe:1",
+                "--action", "fix", "--reason", "Missing slot", "--evidence", *item["evidence"])
+            vqa("report", w)
+            rec = json.loads((w/"final/report.json").read_bytes())["findings"][0]
+            self.assertEqual(rec["frame_kind"], "missing_slot")
+            self.assertEqual(rec["neighbors"], [139,140])
 
     def test_diff_real_reencoded_and_restored_tracks(self):
         for name, expected in (("flash", []), ("silence", [[6, 7]]), ("dropped", [])):

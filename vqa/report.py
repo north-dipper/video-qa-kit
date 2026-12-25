@@ -1,9 +1,10 @@
 """Merge detector results and first-hand observations without upgrading guesses."""
 from pathlib import Path
 import shutil
+from tempfile import TemporaryDirectory
 
-from . import budget
-from .media import write_json
+from . import budget, english, probe
+from .media import fingerprint, write_json
 from .records import Packet, array, gaps, load_object, local, numbers, ranges, require_hash, seconds, strings, text
 
 
@@ -146,8 +147,6 @@ class Review:
         supported = source_frames(p, proof)
         if not set(ns) <= supported:
             raise ValueError(f"Finding {i} cites frames missing from its evidence")
-        if not ns and not any(path.endswith((".wav", ".mp4")) for path in proof):
-            raise ValueError("Image evidence needs at least one observed frame number")
         segment = array(row.get("segment"), "segment")
         if len(segment) != 2:
             raise ValueError("Use a [start, end] segment in seconds")
@@ -156,7 +155,16 @@ class Review:
             raise ValueError("Finding outside source video")
         if any(not a-1e-6 <= p.times[n] < b for n in ns if n in p.times):
             raise ValueError("Cited frames must be in the finding segment")
-        if not ns and not any(
+        gap = None
+        if not ns and row.get("type") == "dropped_frame":
+            for target in labels(row, "addresses"):
+                item = p.candidates.get(target, {})
+                if item.get("frame_kind") == "missing_slot" and item["segment"] == segment:
+                    gap = item
+                    break
+        if not ns and not gap and not any(path.endswith((".wav", ".mp4")) for path in proof):
+            raise ValueError("Image evidence needs at least one observed frame number")
+        if not ns and not gap and not any(
                 lo < b and hi > a for path in proof
                 for lo, hi in [p.assets[path].get("segment", (0, 0))]):
             raise ValueError("Cite a clip or audio excerpt within the finding segment")
@@ -169,6 +177,8 @@ class Review:
                                   type=text(row.get("type"), "type"),
                                   reason=text(row.get("reason"), "reason"), action=action,
                                   evidence=proof, confidence=confidence, status=status, addresses=targets))
+        if gap:
+            self.findings[-1].update(frame_kind="missing_slot", frames=gap["frames"], neighbors=gap["neighbors"])
 
 
 def followups(p, review):
@@ -287,13 +297,76 @@ def compose(p, raw):
         data["reviewer"] = dict(source=review.source, checked=review.checked, unchecked=review.unchecked,
                                 scope_notes=review.notes,
                                 approve=review.accepted, seen=review.seen, heard=review.heard)
+    for item in findings:
+        item["priority"] = probe.priority(item)
     return data
 
 
-def export(work, out, review):
+def record(args):
+    """Append explicit receipts. Never turn a recommendation into a viewing or approval."""
+    p = Packet(args.work)
+    cfg = budget.current(p)
+    if not cfg or not cfg["total"]:
+        raise ValueError("Use a guided review directory")
+    path = local(p.root, "review.json")
+    original = fingerprint(path) if path.is_file() else None
+    data = load_object(path) if path.exists() else template(p.digest)
+    require_hash(data, p.digest, "Review")
+    if data.get("approve"):
+        raise ValueError("Cannot append to an approved review")
+    if args.source:
+        if data.get("source") and data["source"] != args.source:
+            raise ValueError("Cannot change reviewer in an existing review")
+        data["source"] = args.source
+    if not data.get("source"):
+        raise ValueError("Supply --source human, engineering or ai:MODEL on the first record")
+    for field in ("seen", "heard", "checked", "unchecked"):
+        data[field] = list(dict.fromkeys(labels(data, field) + getattr(args, field)))
+    if any((args.probe, args.action, args.reason, args.evidence)):
+        if (args.probe not in p.candidates or not args.action or not args.reason or not args.evidence):
+            raise ValueError("Use a valid --probe with --action, --reason and --evidence")
+        item = p.candidates[args.probe]
+        if args.action == "dismiss":
+            data.setdefault("dismissed", []).append(dict(target=args.probe, reason=args.reason,
+                                                        evidence=args.evidence))
+        else:
+            kind = item["type"]
+            if kind in (*probe.AUDIO, "av_offset"):
+                ns = []
+            elif "neighbors" in item:
+                # The absent presentation slot has no viewable frame number.
+                ns = []
+            else:
+                covered = source_frames(p, [key for key in args.evidence if key in p.assets])
+                ns = sorted(covered.intersection(item["frames"]))
+                if not ns:
+                    raise ValueError("Evidence must show an affected frame")
+            titles = english.LABELS if p.probe.get("lang") == "en" else probe.LABELS
+            data.setdefault("findings", []).append(dict(type=kind, subject=titles.get(kind, kind),
+                frames=ns, segment=item["segment"], status="present", action=args.action,
+                reason=args.reason, addresses=[args.probe], evidence=args.evidence))
+    # Apply the same evidence checks as a handwritten submission before committing.
+    compose(p, data)
+    with TemporaryDirectory(dir=p.root) as tmp:
+        dest = Path(tmp)/"review.json"
+        write_json(dest, data)
+        if path.is_symlink() or (fingerprint(path) if path.exists() else None) != original:
+            raise ValueError("Review changed while recording. Read it again")
+        dest.replace(path)
+    print(f"Saved {len(data['seen'])} view(s) and {len(data['heard'])} listening receipt(s).")
+    return 0
+
+
+def export(work, out, review, lang=None):
     from .render import brief, render
     packet = Packet(work)
     data = compose(packet, load_object(review) if review is not None else None)
+    data["lang"] = lang or ("en" if packet.probe.get("lang") == "en" else "zh")
+    for row in data["detector"]["candidates"]:
+        if data["lang"] == "en":
+            row["reason"] = english.describe(row)
+        elif packet.probe.get("lang") == "en":
+            row["reason"] = probe.LABELS.get(row["type"], row["type"])
     markdown, html = render(data)
     if out != work:
         for name in data["assets"]:
@@ -313,6 +386,6 @@ def run(ff, args, out):
         auto = local(args.work, "review.json")
         if auto.exists():
             review = auto
-    data = export(args.work, out, review)
+    data = export(args.work, out, review, args.lang)
     print(f"{data['decision']}: {len(data['findings'])} findings. Open report.html.")
     return 3 if args.require_ready and data["decision"] != "ready" else 0

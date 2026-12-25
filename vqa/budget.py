@@ -113,6 +113,10 @@ def candidates(p):
     """Overview first. Then interleave independent suspicions before generic detail."""
     for path in p.overview:
         yield path, "overview"
+    for ident in sorted(p.events, key=lambda k: {"high": 0, "low": 2}.get(
+            p.candidates[k].get("priority"), 1)):
+        for path in p.events[ident]:
+            yield path, ident
     for item in p.signals.values():
         for path in item.get("evidence", []):
             yield path, item["id"]

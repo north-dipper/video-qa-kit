@@ -1,25 +1,25 @@
 # 复现与验收
 
-本项目用 Python 标准库的 unittest。执行测试不要求模型、密钥或网络连接。测试用视频在临时目录生成，系统要能运行 FFmpeg 6 或更新版本，并提供 libx264、AAC、lavfi 及 PNG 编解码支持。下方命令在已按[安装说明](../README.zh-CN.md)准备好的源码目录中运行。
+本项目用 Python 标准库的 unittest。执行测试不要求模型、密钥或网络连接。测试用视频在临时目录生成，系统要能运行 FFmpeg 6 或更新版本，并提供 libx264、AAC、ALAC、FLAC、lavfi 及 PNG 编解码支持。下方命令在已按[安装说明](../README.zh-CN.md)准备好的源码目录中运行。
 
 ## 从两条已知差异的剪辑开始
 
-维护者也可以在 GitHub 的 Actions 中手动运行 `Public test suite`。Ubuntu 和 macOS 都使用 Python 3.10 和 3.12，另从源码目录外检查已安装的命令、技能和示例。默认使用 Apple 芯片的 macOS 运行器，排队受限时可勾选 Intel 再试。云端只使用仓库中的自造材料，四项自备片源测试留在本机。
+维护者也可以在 GitHub 的 Actions 中手动运行 `Public test suite`。Ubuntu、Windows 和 macOS 都使用 Python 3.10 和 3.12，另从源码目录外检查已安装的命令、技能和示例。默认使用 Apple 芯片的 macOS 运行器，排队受限时可勾选 Intel 再试。云端只使用仓库中的自造材料，六项独立病例测试留在本机。
 
-Ubuntu 通过 apt 安装 FFmpeg，Apple 芯片的 Mac 使用 Homebrew。Intel Mac 的测试任务从固定版本的 [imageio-ffmpeg](https://pypi.org/project/imageio-ffmpeg/0.8.2/) 包校验并提取 FFmpeg 可执行文件。这个操作只在临时测试机执行，程序本身不依赖 imageio-ffmpeg。
+Ubuntu 通过 apt 安装 FFmpeg，Apple 芯片的 Mac 使用 Homebrew。Windows 和 Intel Mac 的测试任务从固定版本的 [imageio-ffmpeg](https://pypi.org/project/imageio-ffmpeg/0.8.2/) 包校验并提取 FFmpeg 可执行文件。这个操作只在临时测试机执行，程序本身不依赖 imageio-ffmpeg。
 
 ```sh
-python -m vqa demo --out demo-test
+vqa demo --out demo-test
 python -m unittest discover -s tests -v
 ```
 
-打开 `demo-test/brief.txt` 和 `demo-test/comparison/report.md`。第一条示例片在 2 秒处有一帧白闪，编号 48。第二条片同一位置恢复。示例只有画面，首轮结果仍应要求复核。打开 `demo-test/report.html`，关掉网络也能看图，窄窗口应能顺序读完报告。
+打开 `demo-test/brief.txt` 和 `demo-test/comparison/report.md`。第一条示例片在 2 秒处有一帧白闪，编号 48。第二条片同一位置恢复。示例在 2.6 到 3.4 秒另有一处短静音，修订版恢复海浪声。首轮结果仍应要求复核。打开 `demo-test/report.html`，关掉网络也能看图，窄窗口应能顺序读完报告。
 
 自动测试包括解码后的时间戳、丢帧与重复、片尾静音、终混对齐、跨版本差异、预算、局部跳变、观看范围和证据导出。用错剪辑、裁错位置、拿相邻帧替代白闪当帧、替换证据文件、缺少试听记录，都有对应反例。只靠体检结果不能得到 `ready`。
 
 ## 看图名额与记录
 
-要检查用量记录，可以拿无声示例运行以下命令。
+要检查用量记录，可以拿示例运行以下命令。
 
 ```sh
 vqa review demo-test/before.mp4 --mode quick --max-images 3 --out budget-test
@@ -32,10 +32,10 @@ vqa queue budget-test
 
 ## 可选的九条对照视频
 
-没有本地 `cases/out/answers.json` 时，`test_cases.py` 的四项测试会显示跳过。仓库不分发底片。准备一段有声音、没有停顿和切镜的连续运动镜头，按[病例说明](../cases/README.md)检查条件，再运行以下命令。
+没有本地 `cases/out/answers.json` 时，`test_cases.py` 的六项测试会显示跳过。用内置底片或按[病例说明](../cases/README.md)换自己的素材。
 
 ```sh
-python cases/make_cases.py --src clean.mp4 --start 0 --dur 10 --out cases/out
+python cases/make_cases.py
 python cases/check_cases.py cases/out
 python -m unittest discover -s tests -p test_cases.py -v
 ```

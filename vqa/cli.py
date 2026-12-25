@@ -1,5 +1,6 @@
 """Command-line interface. Each successful job owns a fresh output directory."""
 import argparse
+from importlib import metadata
 import math
 import os
 from pathlib import Path
@@ -17,6 +18,17 @@ def default_ffmpeg():
     adjacent = Path(sys.executable).with_name("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
     if sys.prefix != sys.base_prefix and adjacent.is_file():
         return str(adjacent)
+    # An explicitly provisioned wheel (e.g. uvx --with imageio-ffmpeg)
+    # supplies a binary without editing PATH or starting an installer.
+    try:
+        dist = metadata.distribution("imageio-ffmpeg")
+    except metadata.PackageNotFoundError:
+        return "ffmpeg"
+    for entry in dist.files or ():
+        if entry.parent.as_posix() == "imageio_ffmpeg/binaries" and entry.name.startswith("ffmpeg-"):
+            executable = Path(dist.locate_file(entry))
+            if executable.is_file() and os.access(executable, os.X_OK):
+                return str(executable)
     return "ffmpeg"
 
 
@@ -41,9 +53,10 @@ def parser():
         ("review", workspace.review, "Start here: scan a cut, label overview frames and write an offline report"),
         ("focus", workspace.focus, "Collect detail frames and context for a review"),
         ("queue", budget.queue, "List the next pictures within the viewing allowance, without sending them"),
+        ("record", report.record, "Record actual views or a judgement on one detector event"),
         ("peer", budget.peer, "Prepare a pro review with neutral filenames and a separate file map"),
         ("report", report.run, "Merge measured and reviewed findings into HTML, Markdown and JSON"),
-        ("demo", demo.run, "Try two silent cuts and check a single white frame"),
+        ("demo", demo.run, "Compare a one-frame flash and a sound dropout with a clean cut"),
         ("skill", workspace.skill, "Copy the bundled video-review skill into a new directory"),
         ("probe", probe.run, "Decode and inspect video and audio"),
         ("frames", frames.run, "Extract source frames, a contact sheet, a clip or audio"),
@@ -52,6 +65,19 @@ def parser():
     ]:
         cmd = sub.add_parser(name, help=description, description=description)
         cmd.set_defaults(run=fn)
+        if name == "record":
+            cmd.add_argument("work", type=Path)
+            cmd.add_argument("--source", help="Required initially: human, engineering or ai:MODEL")
+            for field in ("seen", "heard", "checked", "unchecked"):
+                cmd.add_argument("--"+field, nargs="+", default=[], help="Append actual "+field+" entries")
+            cmd.add_argument("--probe", help="Resolve one event, e.g. probe:1")
+            cmd.add_argument("--action", choices=("fix", "decide", "dismiss"))
+            cmd.add_argument("--reason", help="Reviewer observation or counterevidence")
+            cmd.add_argument("--evidence", nargs="+", help="Registered files already seen or heard")
+            continue
+        if name in ("demo", "probe", "review", "report", "diff"):
+            cmd.add_argument("--lang", choices=("zh", "en"), default=None if name == "report" else "zh",
+                             help="Report language (default: zh). Reviewer notes stay as written.")
         if name in ("review", "diff"):
             cmd.add_argument("--mode", choices=list(budget.MODES), default="standard",
                              help="Image allowance: local 0, quick 8, standard 20, deep 40, pro 40 + 8")
@@ -66,9 +92,11 @@ def parser():
                 cmd.add_argument("--out", type=Path, required=True, help="New or empty handoff directory")
             continue
         if name in ("demo", "skill"):
-            cmd.add_argument("--out", type=Path, required=True, help="New or empty directory")
+            cmd.add_argument("--out", type=Path, required=name != "demo", default=Path("demo"),
+                             help="New or empty directory (demo defaults to ./demo)")
             if name == "demo":
                 cmd.add_argument("--ffmpeg", default=default_ffmpeg())
+                cmd.add_argument("--silent", action="store_true", help="Use the visual-only test clip")
             continue
         if name == "report":
             cmd.add_argument("work", type=Path, help="Review workspace or probe directory")
@@ -135,6 +163,8 @@ def parser():
 def main():
     args = parser().parse_args()
     try:
+        if args.run is report.record:
+            return report.record(args)
         if args.run is budget.queue and args.out is None:
             return budget.queue(None, args, None)
         if args.run in (workspace.focus, report.run):

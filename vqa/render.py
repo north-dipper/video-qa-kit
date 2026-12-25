@@ -5,12 +5,22 @@ from pathlib import Path
 import re
 from urllib.parse import quote
 
+from . import english
 from .budget import NAMES
 from .probe import LABELS
 from .records import ranges
 
 TYPES = {**LABELS, "timestamp_gap": "时间间隔异常", "timestamp_order": "时间戳顺序异常"}
 STATUS = {"present": "已确认", "unconfirmed": "证据不足", "pending": "待复核"}
+PRIORITY = {"high": "优先看", "normal": "建议看", "low": "可后看"}
+
+
+def ordered(data):
+    def rank(item):
+        if item.get("action") == "fix":
+            return 0
+        return {"high": 1, "low": 3}.get(item.get("priority"), 2)
+    return sorted(data["findings"], key=rank)
 
 
 def clean(value):
@@ -30,18 +40,22 @@ def fmt(t):
     return f"{t:.4f}".rstrip("0").rstrip(".")
 
 
-def spans(pairs):
-    return "、".join(str(a) if a == b else f"{a} 至 {b}" for a, b in pairs)
+def spans(pairs, en=False):
+    join, sep = (", ", "–") if en else ("、", " 至 ")
+    return join.join(str(a) if a == b else f"{a}{sep}{b}" for a, b in pairs)
 
 
 def caption(data, key):
     info = data["assets"][key]
+    en = data.get("lang") == "en"
     if key.endswith(".wav"):
-        return "试听选段"
+        return "Listen to excerpt" if en else "试听选段"
     if key.endswith(".mp4"):
-        return "查看片段"
+        return "Watch clip" if en else "查看片段"
     crop = info.get("crop")
     partial = crop and crop != [0, 0, data["video"]["width"], data["video"]["height"]]
+    if en:
+        return ("Crop, " if partial else "") + "frame " + spans(ranges(info["frames"]), True)
     return ("局部" if partial else "画面") + "，第 " + spans(ranges(info["frames"])) + " 帧"
 
 
@@ -66,6 +80,8 @@ def filmstrip(data):
 
 
 def summary(data):
+    if data.get("lang") == "en":
+        return english.summary(data)
     n = len(data["findings"])
     def first(item):
         return f"{fmt(item['segment'][0])} 秒起，{item['reason']}"
@@ -76,7 +92,7 @@ def summary(data):
     if data["decision"] == "ready":
         return "复核通过", "审片人已同意交付。检查范围和未查项目见下方记录。"
     if n:
-        return f"还有 {n} 条待判断", first(data["findings"][0])
+        return f"还有 {n} 条待判断", first(ordered(data)[0])
     open_items = [s for s in data["suspects"] if s["outcome"] == "pending"]
     if open_items:
         return f"有 {len(open_items)} 处需要回看", open_items[0]["observation"]
@@ -86,6 +102,8 @@ def summary(data):
 
 
 def coverage(data):
+    if data.get("lang") == "en":
+        return english.coverage(data)
     c, v = data["coverage"], data["video"]
     lines = []
     if "usage" in data:
@@ -143,6 +161,8 @@ def checks(data, key):
     if not data["video"]["has_audio"]:
         names = [n for n in names if n not in (
             "audio_visual_events", "av_offset", "loudness", "true_peak", "silence", "clipping")]
+    if data.get("lang") == "en":
+        return ", ".join(english.LABELS.get(k, k) for k in names) or "None"
     items = [TYPES.get(k, target_name(k)) for k in names]
     sep = "。" if any(s.endswith(("。", "！", "？")) for s in items) else "、"
     return sep.join(s.rstrip("。") for s in items) or "无记录"
@@ -150,52 +170,67 @@ def checks(data, key):
 
 def brief(data):
     """Plain text for screen readers. No URLs, syntax or file hashes."""
+    en = data.get("lang") == "en"
     title, lead = summary(data)
-    lines = [f"{clean(data['file'])}。{title}。"]
+    lines = [f"{clean(data['file'])}. {title}." if en else f"{clean(data['file'])}。{title}。"]
     if not data["findings"] and not any(s["outcome"] == "pending" for s in data["suspects"]):
         lines.append(clean(lead))
-    for fix in (True, False):
-        for item in data["findings"]:
-            if (item.get("action") == "fix") != fix:
-                continue
-            start, end = item["segment"]
+    for item in ordered(data):
+        fix = item.get("action") == "fix"
+        start, end = item["segment"]
+        if en:
+            status = "Needs changes" if fix else english.STATUS[item["status"]]
+            lines.append(f"{english.PRIORITY[item['priority']]}. {fmt(start)} to {fmt(end)} seconds. "
+                         f"{status}. {clean(item['reason'])}")
+        else:
             status = "需要修改" if fix else "已确认，需定夺" if item["status"] == "present" else STATUS[item["status"]]
-            lines.append(f"{fmt(start)} 至 {fmt(end)} 秒，{status}。{clean(item['reason'])}")
+            lines.append(f"{PRIORITY[item['priority']]}。{fmt(start)} 至 {fmt(end)} 秒，{status}。{clean(item['reason'])}")
     for item in data["suspects"]:
         if item["outcome"] == "pending":
-            lines.append(f"还要查。{clean(item['observation'])}")
+            lines.append(("Check again. " if en else "还要查。") + clean(item["observation"]))
         if item.get("unviewed_ranges"):
-            lines.append("该区间缺少观看记录的帧为 "+spans(item["unviewed_ranges"])+"。")
+            lines.append(("Unseen frames " if en else "该区间缺少观看记录的帧为 ")+spans(item["unviewed_ranges"], en))
     absent = checks(data, "unchecked")
-    if absent != "无记录":
-        lines.append("尚未查完的项目包括" + absent + "。")
+    if absent not in ("无记录", "None"):
+        lines.append("Not verified — " + absent + "." if en else "尚未查完的项目包括" + absent + "。")
     lines.extend(coverage(data))
     if data["dismissed"]:
-        lines.append(f"另有 {len(data['dismissed'])} 条已排除，依据见完整报告。")
+        lines.append(f"Dismissed {len(data['dismissed'])} items. See report for evidence." if en else
+                     f"另有 {len(data['dismissed'])} 条已排除，依据见完整报告。")
     return "\n\n".join(lines)+"\n"
 
 
 def render(data):
+    en = data.get("lang") == "en"
     title, lead = summary(data)
     v = data["video"]
     spec = (f"{fmt(v['end_s']-v['start_s'])} 秒，{v['frame_count']} 帧，"
             f"{v['width']} × {v['height']}。帧号从 0 开始。")
+    if en:
+        spec = (f"{fmt(v['end_s']-v['start_s'])} s, {v['frame_count']} frames, "
+                f"{v['width']} × {v['height']}. Frames start at zero.")
+    sections = dict(zip(("scope", "evidence", "decisions", "overview"),
+                        ("Scope", "Timeline", "Review notes", "Overview") if en else
+                        ("检查范围", "时间线", "疑点去向", "全片概览")))
+    language = "en" if en else "zh-CN"
+    brand, contents, back = ("Review", "Contents", "Back to top") if en else ("审片单", "报告目录", "回到开头")
     css = Path(__file__).with_name("report.css").read_text(encoding="utf-8")
     html = [
-        '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><link rel="icon" href="data:,">',
+        f'<!doctype html><html lang="{language}"><meta charset="utf-8"><link rel="icon" href="data:,">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
         'img-src \'self\' data:; media-src \'self\' data:; style-src \'unsafe-inline\'; base-uri \'none\'">',
         f'<title>{h(title)} · {h(data["file"])}</title><style>{css}</style>',
         f'<body class="{data["decision"]}"><main id="top"><header>',
-        '<div class="brand">Video QA Kit<span>审片单</span></div>',
+        '<div class="brand">Video QA Kit<span>{brand}</span></div>',
         f'<div class="file">{h(data["file"])}</div><h1>{h(title)}</h1><p class="lead">{h(lead)}</p>',
         f'<p class="spec">{h(spec)}</p>', filmstrip(data), '</header>',
-        '<nav aria-label="报告目录"><a href="#scope">检查范围</a><a href="#evidence">时间线</a>',
-        '<a href="#decisions">疑点去向</a><a href="#overview">全片概览</a></nav>']
+        f'<nav aria-label="{contents}">',
+        *(f'<a href="#{key}">{label}</a>' for key, label in sections.items()), '</nav>']
     markdown = [f"# {md(title)}", md(lead), md(data["file"])+" · "+md(spec)]
 
-    def heading(anchor, label):
+    def heading(anchor):
+        label = sections[anchor]
         html.append(f'<h2 id="{anchor}">{h(label)}</h2>')
         markdown.append(f"## {md(label)}")
 
@@ -221,30 +256,36 @@ def render(data):
                 markdown.append(f"[{md(label)}]({url})")
         html.append("</div>")
 
-    heading("scope", "检查范围")
-    for label, key in (("已查", "checked"), ("未查或没看全", "unchecked")):
+    heading("scope")
+    for label, key in (("Checked" if en else "已查", "checked"), ("Not verified" if en else "未查或没看全", "unchecked")):
         text = checks(data, key)
         html.append(f'<div class="scope"><strong>{label}</strong><span>{h(text)}</span></div>')
         markdown.append(f"**{label}**　{md(text)}")
     for line in coverage(data):
         para(line)
-    heading("evidence", "时间线")
+    heading("evidence")
     if not data["findings"]:
-        para("没有待处理的发现。")
+        para("No open findings." if en else "没有待处理的发现。")
     for i, item in enumerate(data["findings"], 1):
         a, b = item["segment"]
         time = f"{fmt(a)} 至 {fmt(b)} 秒"
         status = "要改" if item.get("action") == "fix" else STATUS[item["status"]]
         name = item.get("subject") or TYPES.get(item["type"], item["type"])
-        label = f"{name} · {status}"
+        if en:
+            time = f"{fmt(a)}–{fmt(b)} s"
+            status = "Needs changes" if item.get("action") == "fix" else english.STATUS[item["status"]]
+            name = item.get("subject") or english.LABELS.get(item["type"], item["type"])
+        priority = (english.PRIORITY if en else PRIORITY)[item["priority"]]
+        label = f"{name} · {status} · {priority}"
         source = "程序检测" if item["source"] == "program" else item["source"]
-        trace = target_name(item["id"])
+        trace = item["id"] if en else target_name(item["id"])
         if source != "程序检测":
             trace += f"　{source}"
         if item.get("frames"):
             missing = item.get("frame_kind") == "missing_slot"
-            trace += (" · 缺失时间格 " if missing else " · 第 ") + spans(ranges(item["frames"]))
-            if not missing:
+            unit = ("missing slots " if missing else "frames ") if en else ("缺失时间格 " if missing else "第 ")
+            trace += " · " + unit + spans(ranges(item["frames"]), en)
+            if not missing and not en:
                 trace += " 帧"
         html.append(f'<article id="issue-{i}"><h3><span>{time}</span>{h(label)}</h3>')
         markdown.append(f"### {time}　{md(label)}")
@@ -252,36 +293,41 @@ def render(data):
         html.append(f'<p class="trace">{h(trace)}</p>')
         markdown.append(md(trace))
         start = item.get("audio_start_s")
-        gallery(item["evidence"], f"从 {fmt(start)} 秒开始的" if start is not None else "")
+        prefix = (f"From {fmt(start)} s · " if en else f"从 {fmt(start)} 秒开始的") if start is not None else ""
+        gallery(item["evidence"], prefix)
         html.append("</article>")
-    heading("decisions", "疑点去向")
+    heading("decisions")
     if "peer" in data:
-        para("独立复核材料 · " + data["peer"]["source"])
+        para(("Peer review · " if en else "独立复核材料 · ") + data["peer"]["source"])
         gallery(data["peer"]["seen"])
     if not data.get("peer") and not data["suspects"] and not data["dismissed"] and not data["resolutions"]:
-        para("没有另行登记的疑点或排除记录。")
+        para("No additional concerns or dismissals." if en else "没有另行登记的疑点或排除记录。")
     for item in data["suspects"]:
         outcome = {"pending": "尚未处理", "dismissed": "已排除"}.get(item["outcome"], target_name(item["outcome"]))
-        para(f"{target_name(item['id'])}　{item['observation']}　{outcome}")
+        para(f"{item['id']} · {item['observation']} · {item['outcome']}" if en else
+             f"{target_name(item['id'])}　{item['observation']}　{outcome}")
         if item.get("unviewed_ranges"):
-            para(f"区间内缺少观看记录的帧为 {spans(item['unviewed_ranges'])}。")
+            para("Unseen frames " + spans(item["unviewed_ranges"], True) if en else
+                 f"区间内缺少观看记录的帧为 {spans(item['unviewed_ranges'])}。")
         if item["unviewed_neighbors"]:
-            para(f"引用帧和紧邻帧中，尚未看过 {spans(ranges(item['unviewed_neighbors']))}。")
+            para("Unseen anchors or neighbors " + spans(ranges(item["unviewed_neighbors"]), True) if en else
+                 f"引用帧和紧邻帧中，尚未看过 {spans(ranges(item['unviewed_neighbors']))}。")
         gallery(item["context"])
     for target, result in data["resolutions"].items():
         if target.startswith("probe:") and result != "dismissed":
-            para(f"{target_name(target)} 见{target_name(result)}。")
+            para(f"{target} → {result}" if en else f"{target_name(target)} 见{target_name(result)}。")
     for dismissal in data["dismissed"]:
-        para(f"已排除{target_name(dismissal['target'])}。{dismissal['reason']}")
+        para(f"Dismissed {dismissal['target']}. {dismissal['reason']}" if en else
+             f"已排除{target_name(dismissal['target'])}。{dismissal['reason']}")
         gallery(dismissal["evidence"])
-    heading("overview", "全片概览")
+    heading("overview")
     if data["overview"]:
-        para("从左到右，逐行查看。点开可看大图。")
+        para("Read left to right, row by row. Open a sheet to enlarge." if en else "从左到右，逐行查看。点开可看大图。")
         for key in data["overview"]:
             gallery([key])
     else:
-        para("本次没有全片拼图。")
-    html.append(f'<footer><a href="#top">回到开头</a><span>SHA-256 {h(data["sha256"])}</span></footer>'
+        para("No overview sheets." if en else "本次没有全片拼图。")
+    html.append(f'<footer><a href="#top">{back}</a><span>SHA-256 {h(data["sha256"])}</span></footer>'
                 '</main></body></html>')
-    markdown.append(f"原片 SHA-256　{data['sha256']}")
+    markdown.append(("Source SHA-256 " if en else "原片 SHA-256　") + data["sha256"])
     return "\n\n".join(markdown)+"\n", "\n".join(html)+"\n"

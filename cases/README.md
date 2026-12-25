@@ -1,13 +1,13 @@
 # 造病例
 
-拿一段干净的连续镜头，每条小片只人为塞一种毛病，答案写在 answers.json 里，字段跟证据单一致（帧号相对小片、从 0 算，24 帧每秒，共 240 帧）。拿来验收 `vqa probe`：该抓的抓没抓到，base 上报了几条误报。
+默认用 FFmpeg 测试画面和随包的海浪声生成十秒底片。每条小片只人为塞一种毛病，答案写在 answers.json 里，字段跟证据单一致（帧号相对小片、从 0 算，24 帧每秒，共 240 帧）。拿来验收 `vqa probe`：该抓的抓没抓到，base 上报了几条误报。
 
 ```sh
-python3 cases/make_cases.py --src clean.mp4 --start 0 --dur 10 --out cases/out
+python3 cases/make_cases.py
 python3 cases/check_cases.py cases/out
 ```
 
-示例要求本地有一条至少 10 秒的干净成片 `clean.mp4`，画面持续变化，声音清楚、无长静音。可用 `--start` 指定素材中一段连续的 10 秒。两条命令都支持环境变量 `FFMPEG` 或 `--ffmpeg`。输出到新的空目录，文件不随项目分发。只想试工具时直接运行 `vqa demo --out demo`。
+也能换成自己的片子。使用 `python3 cases/make_cases.py --src clean.mp4 --start 0 --dur 10 --out cases/custom`，确保它至少 10 秒，画面持续变化，声音清楚、无长静音。可用 `--start` 指定素材中一段连续的 10 秒。两条命令都支持环境变量 `FFMPEG` 或 `--ffmpeg`。输出到新的空目录，文件不随项目分发。只想试工具时直接运行 `vqa demo --out demo`。
 
 只改画面的五条样片会直接复制 `base.mp4` 的音轨。三条声音样片要重新编码 AAC，原片音量太满可能额外产生削波。若验货时在预设故障以外发现削波，请选峰值有余量的干净音轨重新生成。十秒的参考音轨在 48 kHz 下每声道应有 480,000 个采样。
 
