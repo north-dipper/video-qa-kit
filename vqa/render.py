@@ -379,7 +379,7 @@ def render(data):
         'img-src \'self\' data:; media-src \'self\' data:; style-src \'unsafe-inline\'; base-uri \'none\'">',
         f'<title>{h(title)} · {h(data["file"])}</title><style>{css}</style>',
         f'<body class="{data["decision"]}"><main id="top"><header>',
-        '<div class="brand">Video QA Kit<span>{brand}</span></div>',
+        f'<div class="brand">Video QA Kit<span>{brand}</span></div>',
         f'<div class="file">{h(data["file"])}</div><h1>{h(title)}</h1><p class="lead">{h(lead)}</p>',
         f'<p class="spec">{h(spec)}</p>', filmstrip(data), '</header>',
         f'<nav aria-label="{contents}">',

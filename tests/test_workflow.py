@@ -110,6 +110,8 @@ class Workflow(unittest.TestCase):
         self.assertNotIn(".png", spoken)
 
     def test_program_never_certifies_a_movie(self):
+        html = (self.work / "report.html").read_text(encoding="utf-8")
+        self.assertIn('Video QA Kit<span>审片单</span>', html)
         self.assertEqual(self.report["decision"], "review")
         self.assertEqual(self.report["coverage"]["viewed"], 0)
         self.assertEqual(self.report["coverage"]["exported"], 4)
@@ -535,7 +537,9 @@ class Workflow(unittest.TestCase):
         self.cli("demo", "--out", out, "--lang", "en", "--silent")
         self.assertFalse(read(out/"report.json")["video"]["has_audio"])
         self.assertEqual(read(out/"comparison/diff.json")["audio"]["state"], "absent")
-        self.assertIn('lang="en"', (out/"report.html").read_text(encoding="utf-8"))
+        html = (out / "report.html").read_text(encoding="utf-8")
+        self.assertIn('lang="en"', html)
+        self.assertIn('Video QA Kit<span>Review</span>', html)
         for name in ["report.md", "report.html", "brief.txt", "probe/report.md", "comparison/report.md",
                      "comparison/brief.txt", "comparison/issues.json"]:
             self.assertNotRegex((out/name).read_text(encoding="utf-8"), r"[\u4e00-\u9fff]")

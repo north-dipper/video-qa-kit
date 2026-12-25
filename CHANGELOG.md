@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed the HTML report header to show “Review” in English and “审片单” in Chinese instead of the literal `{brand}` placeholder.
+
 ## 0.3.0
 
 - Compare playback levels for silence and clipping on both cuts, log listening gaps with `--unchecked`, and group regularly spaced flashes in the spoken brief.
