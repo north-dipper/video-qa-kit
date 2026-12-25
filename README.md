@@ -144,6 +144,8 @@ Frame numbering starts at zero. Time ranges are half-open. Sampling can miss sho
 
 ## Feedback and roadmap
 
+**Do you edit videos?** [Compare your review time with and without the kit](https://github.com/north-dipper/video-qa-kit/issues/new?template=review-time.yml). Tell us what you still had to watch or listen to and what each method missed. A single timed run is welcome. No footage needed.
+
 [Report a program error or a review mistake](https://github.com/north-dipper/video-qa-kit/issues/new/choose). For a missed issue or false alarm, a timestamp and a description are enough. Videos are optional. Keep private footage, credentials and personal paths out of public reports.
 
 - Let an assistant coordinate independent reviews and flag disagreements within one shared image allowance.

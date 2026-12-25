@@ -1,0 +1,73 @@
+name: "Review time / 审片工时对照"
+description: "What took time, what slipped through, and what needed your judgment? 记录用时、漏报和仍需人判断的地方。"
+title: "[Review time] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Public feedback.** Please leave out footage, client names, local paths and private reports. Results that took longer are welcome too.
+
+        **提交后会公开。** 请别贴原片、客户名、本机路径或私人报告。用了工具反而更慢，也欢迎告诉我们。
+
+        Try two unfamiliar clips of similar length and difficulty. Use your usual workflow on one and Video QA Kit on the other. Use the same checklist and stop when the issue list is ready. Swap the order on the next pair. If you only tried the kit, just report that run.
+
+        选两条没看过、时长和难度相近的片子。一条按平时的方法审，另一条用工具审。两次用同一份检查清单，从开始审片计时，到列好问题单为止。下一组换个顺序。只试过工具也可以填。
+  - type: dropdown
+    id: comparison
+    attributes:
+      label: "How did you test? / 怎么测的？"
+      options:
+        - "Different clips, usual workflow first / 不同片子，先按平时的方法"
+        - "Different clips, kit first / 不同片子，先用工具"
+        - "Same footage twice, usual workflow first / 同一素材，先按平时的方法"
+        - "Same footage twice, kit first / 同一素材，先用工具"
+        - "Kit only / 只试过工具"
+        - "Other, describe below / 其他，请在下方说明"
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: "What did you check? / 审了什么？"
+      description: "Give each clip’s length, number of cuts reviewed and checks performed. Note any AI help on either run, kit version and mode if known. 写每条片长、审了几版、查了哪些内容。两边用了什么 AI 也请注明，知道工具版本和档位可以一起写。"
+      placeholder: |
+        Two 60-second clips, two versions each. Checked picture and sound across revisions.
+        两条各 60 秒，每条两版。对照画面和声音，复查旧问题。
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: |
+        Count **active human minutes** for playback, listening, prompting, checking alerts and reporting. Add up all reviewers’ minutes. Exclude unattended processing, installation and editing. Use decimals for short runs.
+
+        下面只填**人实际投入的分钟数**，含看、听、给 AI 下指令、核对提示和写问题单。多人请相加。机器独自运行、安装和改片的时间另算。不到一分钟可填小数。
+  - type: input
+    id: usual_minutes
+    attributes:
+      label: "Usual workflow, active minutes / 平时审片的人工用时（分钟）"
+      description: "Leave blank if not measured. 没测请留空。"
+  - type: input
+    id: kit_minutes
+    attributes:
+      label: "With Video QA Kit, active minutes / 用工具后的人工用时（分钟）"
+    validations:
+      required: true
+  - type: textarea
+    id: quality
+    attributes:
+      label: "Misses and false alarms / 漏报和误报"
+      description: "For each run, list confirmed misses, false alarms and anything left unchecked. How did you verify them? Use “unknown” if unverified. 两次分别漏了什么、误报什么、哪些没查？怎么核实的？没核实请写“不清楚”，别填零。"
+    validations:
+      required: true
+  - type: textarea
+    id: decisions
+    attributes:
+      label: "What still needed a person? / 还得人来做什么？"
+      description: "What did you replay or decide yourself? If you used AI, how often did it stop to ask? 写下你亲自重看、试听或拍板的地方。如果用了 AI，它中途问了几次？"
+    validations:
+      required: true
+  - type: textarea
+    id: elapsed
+    attributes:
+      label: "Other timings, in minutes / 其他用时，单位为分钟"
+      description: "For each run, separate total elapsed time, machine runtime and one-time setup. They may overlap. 两次可分别写从开始到结束的总时长、机器运行时长和首次安装时间。重叠时间不用相加。"

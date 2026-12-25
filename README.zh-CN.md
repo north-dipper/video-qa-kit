@@ -153,6 +153,8 @@ vqa diff revised.mp4 third.mp4 --issues comparison --out next
 
 ## 反馈与后续计划
 
+**平时做剪辑吗？** 欢迎[填一份审片工时对照表](https://github.com/north-dipper/video-qa-kit/issues/new?template=review-time.yml)，说说用了工具还得亲自看什么、听什么，两种审法各漏了什么。只计过一次时间也能填，无需上传视频。
+
 遇到[程序错误、漏报或误报](https://github.com/north-dipper/video-qa-kit/issues/new/choose)可以按类型提交。漏报或误报写清时间和现象就够了，视频可选。这里会公开，请去掉私人素材、凭证和本机路径。
 
 - 让助手在同一份看图名额内组织独立复核，把有分歧的地方单独列出来。
