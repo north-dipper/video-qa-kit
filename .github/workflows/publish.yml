@@ -1,0 +1,47 @@
+name: Publish a verified release wheel
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published GitHub release version without v
+        required: true
+        type: string
+      sha256:
+        description: Reviewed wheel SHA-256
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  publish:
+    if: github.repository == 'north-dipper/video-qa-kit' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Fetch only the reviewed wheel for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          DIGEST: ${{ inputs.sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          tag="v$VERSION"
+          wheel="video_qa_kit-$VERSION-py3-none-any.whl"
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+          test "$commit" = "$GITHUB_SHA"
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease \
+            --jq '.isDraft == false and .isPrerelease == false' | grep -qx true
+          mkdir dist
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$wheel" --dir dist
+          printf '%s  %s\n' "$DIGEST" "dist/$wheel" | sha256sum -c -
+      - name: Publish to PyPI with GitHub OIDC
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086

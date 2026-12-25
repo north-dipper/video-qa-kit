@@ -1,6 +1,6 @@
 # Video QA Kit
 
-[简体中文](README.zh-CN.md) · [Download 0.2.0](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.2.0) · [Review guide in Chinese](docs/review.md) · [Agent skill](skill/SKILL.md)
+[简体中文](README.zh-CN.md) · [Download 0.3.0](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.3.0) · [PyPI](https://pypi.org/project/video-qa-kit/) · [Review guide in Chinese](docs/review.md) · [Agent skill](skill/SKILL.md)
 
 Find a one-frame flash, see exactly where it happened, and check the same moment after the next edit. Video QA Kit scans local video and audio, collects evidence by frame number, and builds an offline report. Review it yourself or give selected frames to an assistant. The CLI makes no model calls or uploads.
 
@@ -12,17 +12,17 @@ The command runs locally in that workspace. Your assistant may charge for its ow
 
 ![The sailboat is visible in frames 47 and 49. Frame 48 is white.](docs/flash-example.png)
 
-**Try the report without installing anything.** Download `video-qa-kit-0.2.0.zip` from the [release page](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.2.0). Extract it and open `example/report.html` in a browser, or read `example/brief.txt` with a screen reader. Open `example/comparison/report.md` to check the same frame in the revised cut.
+**Try the report without installing anything.** Download [video-qa-kit-0.3.0.zip](https://github.com/north-dipper/video-qa-kit/releases/download/v0.3.0/video-qa-kit-0.3.0.zip). Extract it and open `example-en/report.html` or read `example-en/brief.txt` with a screen reader. Open `example-en/comparison/brief.txt` to check the same flash and audio dropout in the revised cut.
 
-## Try the current source with uv
+## Try it with uv
 
-From a clean checkout, with uv installed, run:
+With uv installed, run in any writable folder.
 
 ```sh
-uvx --from ".[ffmpeg]" vqa demo --lang en
+uvx --from "video-qa-kit[ffmpeg]" vqa demo --lang en
 ```
 
-The first run downloads dependencies, including a bundled FFmpeg on supported platforms. Open `demo/report.html` and `demo/comparison/report.md`. If the directory exists, add `--out another-demo`. This command uses the local source, not a package on PyPI. The previous 0.2.0 download above has a silent example and Chinese output.
+The first run downloads dependencies, including a bundled FFmpeg on supported platforms. Open `demo/report.html` and `demo/comparison/report.md`. If the directory exists, add `--out another-demo`. To run from the source directory, replace `video-qa-kit[ffmpeg]` with `.[ffmpeg]`.
 
 ## What we have tested
 
@@ -40,7 +40,7 @@ The [Spotlight](https://spotlight-video.github.io/) scorer pairs observations by
 
 ## First run
 
-If you use FFmpeg 6 with AAC in MP4, install from [the current source](https://github.com/north-dipper/video-qa-kit/archive/refs/heads/main.zip). It includes a fix for a false change at the end of a shifted audio track. The original 0.2.0 download predates that fix.
+For a reusable install, run `python -m pip install "video-qa-kit[ffmpeg]"` in a virtual environment. Version 0.3.0 fixes a false alert near the end of shifted AAC tracks under FFmpeg 6.
 
 Install Python 3.10+ and FFmpeg 6+ with libx264. In the extracted source directory run the commands below. Set `FFMPEG` to the executable path if needed.
 
@@ -148,6 +148,5 @@ Frame numbering starts at zero. Time ranges are half-open. Sampling can miss sho
 
 - Let an assistant coordinate independent reviews and flag disagreements within one shared image allowance.
 - Test the revised sampling method on unseen clips with a fixed budget and check both misses and false alarms.
-- Publish to PyPI after the first round of feedback on installation.
 
 [Changelog](CHANGELOG.md) · [Testing notes in Chinese](docs/testing.md) · [MIT license](LICENSE)

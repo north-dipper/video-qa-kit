@@ -1,6 +1,6 @@
 # Video QA Kit
 
-[English](README.md)　·　[下载 0.2.0](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.2.0)　·　[审片与补图](docs/review.md)　·　[体检与取帧](docs/probe-frames.md)　·　[比较两版](docs/diff-plan.md)
+[English](README.md)　·　[下载 0.3.0](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.3.0)　·　[PyPI](https://pypi.org/project/video-qa-kit/)　·　[审片与补图](docs/review.md)　·　[体检与取帧](docs/probe-frames.md)　·　[比较两版](docs/diff-plan.md)
 
 给做视频的人和 AI 助手用的本地审片工具。遇到一闪而过的白屏，它会把前一帧、当帧和后一帧放在一起。改完再交给它，能按上一版的问题单回到同一位置复查。
 
@@ -12,15 +12,15 @@
 
 只用普通聊天窗口时，也可以把简报和选出的图交给能看图的助手。工具本身不调模型。助手执行命令、看图、听声音和回复仍可能占用额度。
 
-**当前源码快速试用。** 已装 uv 的电脑，在干净的源码目录执行一条命令。首次会下载依赖，在支持的平台上自带 FFmpeg。
+**一行命令试用。** 已装 uv 的电脑，在可写目录运行下面的命令。首次会下载依赖，在支持的平台上自带 FFmpeg。
 
 ```sh
-uvx --from ".[ffmpeg]" vqa demo
+uvx --from "video-qa-kit[ffmpeg]" vqa demo
 ```
 
-打开 `demo/report.html`。四秒示例在第 2 秒闪白一帧，2.6 到 3.4 秒海浪声中断。听完再看 `demo/comparison/report.md` 里的新旧试听链接。海浪声是随包提供的合成环境声。播放器不支持 ALAC 时可直接听报告里的 WAV。加 `--silent` 可复现原版无声示例。加 `--lang en` 出英文报告。旧版 0.2.0 下载包仍是无声示例和中文报告。
+打开 `demo/report.html`。四秒示例在第 2 秒闪白一帧，2.6 到 3.4 秒海浪声中断。听完再看 `demo/comparison/report.md` 里的新旧试听链接。海浪声是随包提供的合成环境声。播放器不支持 ALAC 时可直接听报告里的 WAV。加 `--silent` 可复现原版无声示例。加 `--lang en` 出英文报告。要试本地源码，在源码目录把 `video-qa-kit[ffmpeg]` 换成 `.[ffmpeg]`。
 
-**免安装试看**　从[发布页](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.2.0)下载 `video-qa-kit-0.2.0.zip` 并解压。用读屏软件先听 `example/brief.txt`，或在浏览器打开 `example/report.html` 看原帧。再读 `example/comparison/report.md`，核对新版同一位置的结果。
+**免安装试看**　下载 [video-qa-kit-0.3.0.zip](https://github.com/north-dipper/video-qa-kit/releases/download/v0.3.0/video-qa-kit-0.3.0.zip) 并解压。用读屏软件先听 `example/brief.txt`，或在浏览器打开 `example/report.html` 看原帧。再读 `example/comparison/brief.txt`，核对新版同一位置的结果。
 
 - **一条成片**　检查解码、时间戳、画面异常和声音。拿到带原始帧号和时间的全片拼图。
 - **一个疑点**　告诉它哪几帧不对劲，它会把前后帧排在一起，也能按原片像素裁出局部。没排到和没看过的地方分开记。
@@ -45,7 +45,7 @@ uvx --from ".[ffmpeg]" vqa demo
 
 ## 从这里开始
 
-如果使用 FFmpeg 6 检查带 AAC 音轨的 MP4，建议下载[主分支源码](https://github.com/north-dipper/video-qa-kit/archive/refs/heads/main.zip)安装。初版 0.2.0 在声音整体移位时可能把片尾填充误报成改动，主分支已修复这处问题。
+日常使用可在独立 Python 环境中运行 `python -m pip install "video-qa-kit[ffmpeg]"`。0.3.0 已修复 FFmpeg 6 检查整体移位的 AAC 音轨时，可能把片尾填充误报成改动的问题。
 
 准备 Python 3.10 或以上版本、FFmpeg 6 或以上版本。内置示例和慢放导出需要带 libx264 的 FFmpeg。下载源码并进入解压后的项目目录，推荐使用独立环境。
 
@@ -157,6 +157,5 @@ vqa diff revised.mp4 third.mp4 --issues comparison --out next
 
 - 让助手在同一份看图名额内组织独立复核，把有分歧的地方单独列出来。
 - 用没看过的新片盲测新版取帧方法，固定预算，同时查漏报和误报。
-- 收到第一轮安装反馈后再上 PyPI。
 
 [版本记录](CHANGELOG.md) · [MIT 许可证](LICENSE)

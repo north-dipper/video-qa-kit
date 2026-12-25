@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased · 0.3.0
+## 0.3.0
 
 - Compare playback levels for silence and clipping on both cuts, log listening gaps with `--unchecked`, and group regularly spaced flashes in the spoken brief.
 

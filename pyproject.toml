@@ -7,10 +7,16 @@ name = "video-qa-kit"
 version = "0.3.0"
 requires-python = ">=3.10"
 description = "Local video inspection and evidence for editors and agents"
-readme = "README.md"
+readme = "PYPI.md"
 license = {file = "LICENSE"}
 keywords = ["video", "ffmpeg", "review", "accessibility", "agent-skills"]
 dependencies = ["numpy>=1.23"]
+
+[project.urls]
+Homepage = "https://github.com/north-dipper/video-qa-kit"
+Documentation = "https://github.com/north-dipper/video-qa-kit#check-your-own-video"
+Issues = "https://github.com/north-dipper/video-qa-kit/issues"
+Changelog = "https://github.com/north-dipper/video-qa-kit/releases"
 
 [project.optional-dependencies]
 ffmpeg = ["imageio-ffmpeg==0.8.2"]
