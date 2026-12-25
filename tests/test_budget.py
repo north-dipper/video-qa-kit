@@ -185,6 +185,79 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(get(w/"final/report.json")["coverage"]["viewed"],0)
         self.assertEqual(get(w/"final/report.json")["decision"], "review")
 
+    def test_standard_closes_only_after_full_plan_with_or_without_approval(self):
+        w = self.take("standard")
+        p = Packet(w)
+        partial = receipts(w, p.overview + p.detail[:3])
+        write_json(w/"review.json", partial)
+        before = (w/"review.json").read_bytes()
+        q = queue(w)
+        self.assertEqual(q["coverage"]["planned_full"], 31)
+        self.assertFalse(q["coverage"]["complete"])
+        self.assertEqual(len(q["next"]), 8)
+        self.assertIn("31/96", cli("record", w, "--approve", code=1))
+        self.assertEqual(before, (w/"review.json").read_bytes())
+        for lang, expected in (("zh", "只看了 96 帧里的 31 帧"), ("en", "Only 31 of 96 frames")):
+            cli("report", w, "--out", w/lang, "--lang", lang, "--require-ready", code=3)
+            brief = (w/lang/"brief.txt").read_text(encoding="utf-8")
+            self.assertTrue(brief.startswith(expected))
+            self.assertNotIn("只差您点头", brief)
+            self.assertNotIn("Only your approval", brief)
+        cli("record", w, "--seen", *(x["path"] for x in q["next"]))
+        self.assertTrue(queue(w)["coverage"]["complete"])
+        cli("report", w, "--require-ready", code=3)
+        self.assertIn("只差您点头", (w/"final/brief.txt").read_text(encoding="utf-8"))
+        cli("record", w, "--approve")
+        cli("report", w, "--require-ready")
+        self.assertEqual(get(w/"final-2/report.json")["decision"], "ready")
+
+    def test_scarce_slots_and_identical_pages_do_not_shrink_the_plan(self):
+        w = self.loc/"narrow"
+        cli("review", self.video, "--out", w, "--max-images", 7)
+        cli("focus", self.video, "--work", w)
+        self.assertTrue(get(w/"second/index.json")["compact"])
+        q = queue(w)
+        self.assertEqual(len(q["next"]), 7)
+        self.assertEqual(q["coverage"]["planned"], 96)
+        write_json(w/"review.json", receipts(w, [r["path"] for r in q["next"]]))
+        self.assertTrue(queue(w)["coverage"]["complete"])
+        static = self.loc/"static"
+        cli("review", self.still, "--out", static)
+        cli("focus", self.still, "--work", static)
+        q = queue(static)
+        self.assertEqual(q["identical_pages"], 0)
+        write_json(static/"review.json", receipts(static, [r["path"] for r in q["next"]]))
+        self.assertTrue(queue(static)["coverage"]["complete"])
+
+    def test_specific_missing_positions_cannot_be_offset_by_extra_frames(self):
+        from types import SimpleNamespace
+        packet = SimpleNamespace(plan=dict(frames=[dict(frame=n) for n in (0,8,9,12)]),
+                                 selections={"first": {0}, "second": {8,9,12}})
+        progress = budget.progress(packet, {0, 1, 2, 12, 13, 14})
+        self.assertEqual(progress["missing_full_ranges"], [[8,9]])
+        self.assertEqual(progress["planned_full"],2)
+        self.assertFalse(progress["complete"])
+        del packet.selections["second"]
+        self.assertFalse(budget.progress(packet, {0,8,9,12})["complete"])
+
+    def test_duplicate_warning_uses_content_and_only_named_workspaces(self):
+        w = self.take("standard")
+        copy = self.loc/"renamed.mp4"
+        shutil.copyfile(self.video, copy)
+        self.assertIn("Identical video",cli("review", copy, "--out", w,code=1))
+        self.assertIn("Identical video",cli("review", copy, "--out",self.loc/"again",
+                                           "--previous",w,code=1))
+        self.assertFalse((self.loc/"again").exists())
+        cli("review", self.still, "--out",self.loc/"again","--previous",w)
+        self.assertNotEqual(get(w/"report.json")["sha256"], get(self.loc/"again/report.json")["sha256"])
+
+    def test_comparison_offers_a_fixed_point_among_open_rows(self):
+        rows = [dict(status="fixed",evidence=["repaired.png"]),
+                dict(status="unconfirmed",evidence=["a.png","b.png","c.png"])]
+        changes = [dict(outside_issues=[[2,3]],evidence=["new.png"])]
+        q = budget.comparison(budget.policy("standard",3),rows,changes)
+        self.assertEqual([r["path"] for r in q["next"]],["a.png","new.png","repaired.png"])
+
     def test_peer_review_does_not_count_toward_primary_coverage(self):
         w = self.take("pro")
         first = queue(w)["next"][0]["path"]
@@ -210,7 +283,11 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(obj["usage"]["peer"]["left"],6)
         self.assertNotIn("<script>",(w/"partial/report.html").read_text(encoding="utf-8"))
         self.assertTrue((w/"partial/second/sheet-001.png").is_file())
-        write_json(w/"review.json",dict(data,approve=True,peer=dict(peer,agree=True)))
+        complete = dict(data,approve=True,peer=dict(peer,agree=True))
+        write_json(w/"review.json",complete)
+        self.assertIn("full frames", cli("report",w,code=1))
+        complete["seen"] += Packet(w).detail
+        write_json(w/"review.json",complete)
         cli("report",w,"--require-ready")
         self.assertEqual(get(w/"final/report.json")["decision"],"ready")
 

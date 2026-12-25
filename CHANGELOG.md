@@ -2,6 +2,9 @@
 
 ## Unreleased · 0.3.0
 
+- Lead with partial or sampled viewing coverage and require every planned full frame before approval. Reserve sheet space when the image allowance is tight.
+- Recap earlier revisions, distinguish matching audio from listening, and carry reviewer attribution. Link related movement and detector events, accept displayed start times and check for duplicate inputs with `--previous`.
+
 - Accepted indexed full-frame sheets as comparison evidence. Pass a workspace to `--issues` to use the latest receipts. Repeated report exports preserve earlier snapshots.
 - Combined repeated spoken observations, included the reasons for dismissed findings and clarified approval status. Added `unexpected_insert` for reviewer-reported placeholders or unrelated footage.
 

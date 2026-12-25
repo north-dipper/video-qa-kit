@@ -72,7 +72,7 @@ def parser():
                 cmd.add_argument("--"+field, nargs="+", default=[], help="Append actual "+field+" entries")
             target = cmd.add_mutually_exclusive_group()
             target.add_argument("--probe", help="Resolve one detector event, e.g. probe:1")
-            target.add_argument("--target", nargs="+", help="Related review IDs, e.g. suspect:s1 spot:1")
+            cmd.add_argument("--target", nargs="+", help="Related suspect:s1 or spot:1 IDs, optionally with --probe")
             target.add_argument("--issue", help="Diff row ID, e.g. issue:1 or new:1")
             cmd.add_argument("--verdict", choices=("fixed", "present", "unconfirmed", "dismissed"),
                              help="Reviewer verdict for --issue in a diff workspace")
@@ -132,6 +132,8 @@ def parser():
             cmd.add_argument("--reference", "--reference-audio", type=Path,
                              help="Aligned reference mix for measuring audio delay")
             if name == "review":
+                cmd.add_argument("--previous", type=Path,
+                                 help="Skip a duplicate scan if this earlier workspace has the same video bytes")
                 cmd.add_argument("--budget", type=positive_int,
                                  help="Unique planned frames (quick 64, standard 144, deep/pro 240)")
                 cmd.add_argument("--visual-only", action="store_true",
@@ -199,6 +201,8 @@ def main():
         if args.out.is_symlink():
             raise ValueError("Choose a regular --out path, not a symbolic link")
         out = args.out.resolve()
+        if args.run is workspace.review:
+            workspace.check_previous(args.video, args.previous, out)
         if args.run is plan.run:
             if out.exists():
                 raise ValueError("Choose a new --out file for this plan")

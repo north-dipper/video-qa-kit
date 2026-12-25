@@ -96,9 +96,11 @@ The CLI never starts a model. Use `vqa review cut.mp4 --mode local --out scan` f
 
 After opening the first sheet, log it with `vqa record out --source human --seen first/sheet-001.png`. An assistant uses `ai:MODEL` with its actual name. The command creates or extends `review.json`. Never overwrite an existing review. If there are no extra actions or suspicions, run `vqa focus cut.mp4 --work out` without writing any other JSON. The next queue includes contact sheets for detected events when their context fits in the frame budget.
 
-The brief puts requested fixes first, then high, normal and low review priorities. The timeline keeps chronological order. Priority never approves an edit. `demo`, `probe`, `review`, `diff` and `report` accept `--lang en`. The final report inherits the scan language unless overridden.
+The brief opens with any viewing gap or sampling limit, then lists requested fixes and review priorities. The timeline keeps chronological order. Priority never approves an edit. `demo`, `probe`, `review`, `diff` and `report` accept `--lang en`. The final report inherits the scan language unless overridden.
 
-Run `vqa queue out --limit 4` before opening pictures. Add `--out batch` to export only the selected PNGs and list. After each batch, append the paths actually viewed to `seen` in `out/review.json`. The next queue uses these receipts. Copying a batch does not record views. The queue skips fully repeated coverage and identical static detail pages, leaving the evidence on disk. A skipped frame never counts as viewed.
+Run `vqa queue out --limit 4` before opening pictures. Add `--out batch` to export only the selected PNGs and list. After each batch, use `vqa record out --seen ...` with the paths actually viewed. Continue through the detail pass until `coverage.complete` is true. Approval requires full-frame views of every planned position. Crops, skipped static pages in quick mode and unplanned views cannot fill gaps. If the allowance runs out, report how much remains unseen. A complete sample can still cover only part of a long video.
+
+To catch a renamed copy, use `vqa review next.mp4 --previous out --out next-scan`. Identical file contents stop the repeat scan. For an independent review use a fresh directory without `--previous`. There is no global history of your videos.
 
 For pro mode, run `vqa peer out --out check` after focus. Only give the independent reviewer the shuffled `check/images/` folder. Keep `key.json` to map aliases to the original paths. Record the second reader's `peer.source`, `peer.seen`, `peer.note` and boolean `peer.agree` in the main review JSON. Missing or dissenting peer review blocks approval. The program cannot authenticate independence.
 
@@ -128,7 +130,9 @@ vqa report comparison
 vqa diff revised.mp4 third.mp4 --issues comparison --out next --lang en
 ```
 
-Pass the workspace directory to `--issues` for the current review, including any records added since the last export. Pass an exported `issues.json` for a particular snapshot. The list is tied to the revised file and excludes fixed and dismissed rows. A picture difference alone stays in the report. Recheck unmapped timings after trims.
+Pass the workspace directory to `--issues` for the current review, including any records added since the last export. Pass an exported `issues.json` for a particular snapshot. The open list excludes fixed and dismissed rows. A separate history summarizes repairs and new alerts across edits. Recheck unmapped timings after trims. Matching audio samples do not establish that anyone listened.
+
+If a hold and an adjacent movement jump are one finding, combine `--probe probe:1 --target spot:1` and cite evidence for both. Check movement on both edits before marking it fixed.
 
 Divide a shared image allowance between workspaces, for example 10, 5 and 5 with `--max-images`. If six consecutive black frames were repaired, you can check all six with one image. Use `vqa frames revised.mp4 --frames 42-49 --sheet 4 --no-stills --out comparison/extra/check`, open the sheet from `vqa queue comparison`, then cite `extra/check/sheet-001.png` in both `--seen` and `--evidence`. For a measured fix or new detection, the revised cut suffices. An unconfirmed content issue requires both cuts. Keep each sheet with its original index. A comparison cannot approve the whole film.
 

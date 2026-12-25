@@ -92,7 +92,11 @@ vqa queue out
 | `deep` | 细查动作和局部 | 240 | 40 |
 | `pro` | 重要作品另请独立审片人 | 240 | 初审 40，复核 8 |
 
-程序不启动模型或分身。可用 `--max-images` 压低合计上限。每批开图前查 `queue`。实际看过第一张概览后可用 `vqa record out --source human --seen first/sheet-001.png` 登记，之后沿用 `out/review.json`。没有其他动作或疑点时直接运行 `vqa focus cut.mp4 --work out`，不用另写两份清单。把实际看过的相对路径填进 `seen`。图片、文字和音视频各有成本，张数只是控制工作量的办法。要把一批图交给助手，可以只给它以下命令导出的目录。
+程序不启动模型或分身。各工作目录独立计数，同一任务有多版时，把总名额分给首审和各次对照，分别用 `--max-images` 限制。图片、文字和音视频各有成本，张数只是控制工作量的办法。
+
+实际看过第一张概览后可用 `vqa record out --source human --seen first/sheet-001.png` 登记。没有其他动作或疑点时直接运行 `vqa focus cut.mp4 --work out`。每批开图前查 `vqa queue out`，看过再登记。两轮计划里的每一帧都看过整幅后，`coverage.complete` 才会变成 true。看不完就保留待查，不能批准。长片按计划看完也可能只覆盖部分帧，简报开头会说明。
+
+换了文件名又担心选错片时，用 `vqa review next.mp4 --previous out --out next-scan`。内容相同就停止重复扫描。要独立复审时用新目录，省略 `--previous`。要把一批图交给助手，可以只给它以下命令导出的目录。
 
 ```sh
 vqa review cut.mp4 --mode quick --max-images 6 --out quick-check

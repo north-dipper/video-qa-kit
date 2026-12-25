@@ -1,5 +1,6 @@
 """English copy for built-in measurements. Never translate reviewer-supplied prose."""
 LABELS = dict(decode="full decode", frame_count="frame count", timestamps="timestamps",
+              planned_frames="planned frames not yet viewed in full", focus_pass="detail pass",
               unexpected_insert="unexpected footage",
               timestamp_order="out-of-order timestamp", timestamp_gap="timestamp gap",
               duplicate_frame="duplicate frames", dropped_frame="missing frames",

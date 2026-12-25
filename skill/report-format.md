@@ -56,7 +56,7 @@ vqa record out --target suspect:s2 --action dismiss --reason "杯子被前景遮
 - 确有反证，才写进 `dismissed`。示例为 `{"target":"probe:1","reason":"分镜写明白闪转场，前后帧和转场点都吻合。","evidence":["probe/frame-00000060.png"]}`。别忘了在 `seen` 里如实登记。声音候选应引用体检导出的对应音段。
 - 白闪要引用闪白当帧，时间戳缺口要引用缺口前后两帧。核对局部时，裁切范围要覆盖目标。程序会拒绝完全错开的裁切框和时间段，仍须亲眼辨认画面里有没有拍到目标。
 - `scope_notes` 写约定范围和方法，例如只核单声道版本。影响交付但还没查清的事写入 `unchecked`，会阻止通过。程序分别统计看过整幅和只看过局部的帧号，无须手算。
-- `approve` 默认保持 `false`。只有你明确同意交付时才填 `true`。要看完整套概览、处理完候选和疑点、核对未查范围。有声片还要听过整段声音并复核音画。确实听过整轨且在其中核过一段声音时，`heard` 可只写 `["source"]`，证据仍能引用相应的体检 WAV。没有参考音轨时，仍须说明未测相对偏移。
+- `approve` 默认保持 `false`。只有你明确同意交付时才填 `true`。先完成 focus，逐一看完两轮计划的整幅帧，确认 `coverage.complete` 为 true，处理完候选和疑点、核对未查范围。有声片还要听过整段声音并复核音画。确实听过整轨且在其中核过一段声音时，`heard` 可只写 `["source"]`，证据仍能引用相应的体检 WAV。没有参考音轨时，仍须说明未测相对偏移。
 
 运行 `vqa report out`，默认另存到 final、final-2 等新目录，按打印路径读本次报告。报告的 `decision` 为 `fix`、`review` 或 `ready`。全部处理完但尚未批准时，简报写“未发现需改项”，状态仍为 review。做片人已把交付决定交给你，且你核完同意交付时，直接用自己的审片身份运行 `vqa record out --approve` 和 `vqa report out --require-ready`，核对退出码与 ready 状态。没有授权则保留待批准。
 

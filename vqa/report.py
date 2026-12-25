@@ -39,6 +39,24 @@ def source_frames(packet, keys, region=None):
     return support
 
 
+def segment_bounds(p, ns, segment):
+    if len(array(segment, "segment")) != 2:
+        raise ValueError("Use a [start, end] segment in seconds")
+    a, b = map(seconds, segment)
+    # Restore only a displayed boundary. A blanket tolerance could move an
+    # unrelated frame into a half-open interval.
+    if ns and min(ns) in p.times:
+        start = p.times[min(ns)]
+        if a == round(start, 4):
+            a = start
+        stop = p.times.get(max(ns)+1)
+        if stop is not None and b == round(stop, 4):
+            b = stop
+    if b == round(p.video["end_s"], 4):
+        b = p.video["end_s"]
+    return [a, b]
+
+
 class Review:
     def __init__(self, packet, data):
         self.packet = packet
@@ -99,7 +117,10 @@ class Review:
             # The excerpt is an attachment to a full listen, not a second listening receipt.
             allowed.update(f for row in self.packet.candidates.values()
                            for f in row["evidence"] if f.endswith(".wav"))
-        if not proof or not set(proof) <= allowed:
+        missing = sorted(set(proof) - allowed)
+        if missing:
+            raise ValueError("Register evidence in --seen or --heard before citing: " + ", ".join(missing))
+        if not proof:
             raise ValueError("Cite indexed files that you listed in seen or heard as evidence")
         return proof
 
@@ -154,14 +175,18 @@ class Review:
                 hints.append(f"frame {n}: " + (", ".join(choices[:3]) or "no indexed image"))
             raise ValueError(f"Finding {i} cites frames missing from its evidence "
                              f"({len(missing)} missing). " + "; ".join(hints))
-        segment = array(row.get("segment"), "segment")
-        if len(segment) != 2:
-            raise ValueError("Use a [start, end] segment in seconds")
-        a, b = map(seconds, segment)
+        segment = segment_bounds(p, ns, row.get("segment"))
+        a, b = segment
         if not 0 <= a < b <= p.video["end_s"] + 1e-5:
             raise ValueError("Finding outside source video")
-        if any(not a-1e-6 <= p.times[n] < b for n in ns if n in p.times):
-            raise ValueError("Cited frames must be in the finding segment")
+        for n in ns:
+            if n not in p.times:
+                continue
+            pts = p.times[n]
+            if not a-1e-6 <= pts < b:
+                distance = a-pts if pts < a else pts-b
+                raise ValueError(f"Frame {n} at {pts:.9f}s outside [{a:g}, {b:g}) "
+                                 f"by {distance:.9f}s. End is exclusive. Omit --segment to use --frames.")
         gap = None
         if not ns and row.get("type") == "dropped_frame":
             for target in labels(row, "addresses"):
@@ -177,6 +202,9 @@ class Review:
             raise ValueError("Cite a clip or audio excerpt within the finding segment")
         key = f"review:{i}"
         targets = labels(row, "addresses")
+        linked = any(k in p.candidates for k in targets) and any(k not in p.candidates for k in targets)
+        if linked and (not ns or row.get("type") in SOUND):
+            raise ValueError("Only group related picture events. Record audio and missing slots separately.")
         for target in targets:
             self.resolve(target, key, proof)
         self.findings.append(dict(id=key, source=self.source, segment=segment, frames=ns,
@@ -184,6 +212,11 @@ class Review:
                                   type=text(row.get("type"), "type"),
                                   reason=text(row.get("reason"), "reason"), action=action,
                                   evidence=proof, confidence=confidence, status=status, addresses=targets))
+        if linked:
+            self.findings[-1]["linked_visual"] = True
+            self.findings[-1]["linked_frames"] = sorted(set(ns).intersection(
+                n for target in targets if target not in p.candidates
+                for n in (p.signals[target] if target in p.signals else p.suspects[target[8:]])["frames"]))
         if gap:
             self.findings[-1].update(frame_kind="missing_slot", frames=gap["frames"], neighbors=gap["neighbors"])
 
@@ -241,6 +274,15 @@ def compose(p, raw):
             unchecked.append(s["id"])
     blockers = []
     usage = budget.usage(p, config, raw or {}) if config else None
+    progress = budget.progress(p, review.full) if config and config["primary"] else None
+    if progress and not progress["complete"]:
+        if not progress["focused"]:
+            blockers.append("run focus to finish the frame plan")
+        else:
+            blockers.append(f"full frames seen: {progress['planned_full']}/{progress['planned']}. "
+                            "Check queue and record the remaining planned frames")
+        if raw is not None:
+            unchecked.append("planned_frames" if progress["focused"] else "focus_pass")
     peer = budget.peer_receipt(p, (raw or {}).get("peer"))
     if config and config["peer"] and not (peer and peer["agree"]):
         blockers.append("independent visual review not approved")
@@ -296,6 +338,8 @@ def compose(p, raw):
                 overview=p.overview, assets={key: p.assets[key] for key in sorted(used)})
     if usage:
         data["usage"] = usage
+    if progress:
+        data["coverage"].update(progress)
     if peer:
         data["peer"] = peer
     if "audio" in p.probe:
@@ -316,7 +360,7 @@ def observation(p, data, args):
             raise ValueError(f"Use --probe {key} for a detector event. --target accepts spot: and suspect: IDs")
     if not (args.action and args.reason and args.evidence):
         raise ValueError("Supply --action, --reason and --evidence for a finding or dismissal")
-    targets = [args.probe] if args.probe else args.target or []
+    targets = ([args.probe] if args.probe else []) + (args.target or [])
     if len(set(targets)) != len(targets):
         raise ValueError("List each target once")
     if args.action == "dismiss":
@@ -339,13 +383,28 @@ def observation(p, data, args):
             ns = sorted(covered.intersection(item["frames"]))
             if not ns:
                 raise ValueError("Evidence must show an affected frame")
+            if args.target:
+                # Preserve the adjacent movement as well as the detector span.
+                # A later measurement alone must not clear the visual question.
+                for ident in args.target:
+                    related = p.signals.get(ident) or (p.suspects.get(ident[8:]) if ident.startswith("suspect:") else None)
+                    if not related:
+                        raise ValueError(f"Unknown resolution target: {ident}")
+                    extra = set(related["frames"]) & covered
+                    if not any(min(item["frames"])-1 <= n <= max(item["frames"])+1 for n in extra):
+                        raise ValueError(f"Record {ident} separately or cite adjacent frames for {args.probe}")
+                    ns = sorted(set(ns) | extra)
+                from .workspace import cached_scan
+                timeline, *_ = cached_scan(p.root, load_object(local(p.root, "plan.json")))
+                segment = [min(segment[0], float(timeline.times[ns[0]])),
+                           max(segment[1], timeline.stop(ns[-1]))]
         titles = english.LABELS if p.probe.get("lang") == "en" else probe.LABELS
         subject = titles.get(kind, kind)
     else:
         kind = issue_type(args.type, "Finding")
         subject = text(args.subject, "--subject")
         ns = numbers(args.frames or [], p.count)
-        segment = args.segment
+        segment = segment_bounds(p, ns, args.segment) if args.segment else None
         if not segment:
             if not ns:
                 raise ValueError("Give --frames or a --segment in seconds")

@@ -12,6 +12,25 @@ from .media import Timeline, decode, fingerprint, write_json
 from .records import load_object, local, require_hash
 
 
+def check_previous(video, previous, out):
+    """No shared cache or directory scan. Inspect only the named workspaces."""
+    def existing(root):
+        path = local(root, "probe/findings.json")
+        if path.exists():
+            return load_object(path)
+        if root == previous:
+            raise ValueError("Expected an earlier review workspace for --previous")
+        return None
+
+    for root in (out, previous):
+        if root is None or (root != previous and not root.is_dir()):
+            continue
+        packet = existing(root)
+        if packet and packet.get("sha256") == fingerprint(video):
+            raise ValueError(f"Identical video already scanned in {root}. Resume that workspace, "
+                             "or use a fresh --out without --previous for an independent review")
+
+
 def export_pages(ff, video, t, data, out, *, detail=False, suspects=(), detections=()):
     overview = set(data["overview"])
     indices = [r["frame"] for r in data["frames"] if (r["frame"] not in overview) == detail]
@@ -54,8 +73,17 @@ def export_pages(ff, video, t, data, out, *, detail=False, suspects=(), detectio
                 group = dict(signal, sheets=[])
                 index["spots"].append(group)
                 groups[tuple(signal["crop"])].append((f"spot-{i:03d}", signal["frames"], group["sheets"]))
-    sheets.export(ff, video, t, groups, out, detail=detail,
-                  compact=data.get("viewing", {}).get("mode") == "quick")
+    config = data.get("viewing", {})
+    compact = config.get("mode") == "quick"
+    if detail and config:
+        wide = t.width >= t.height
+        capacity = 16 if wide else 10
+        remaining = config["primary"] - (len(overview) + capacity - 1) // capacity
+        # Reuse the compact layout before sacrificing any planned positions.
+        compact |= len(indices) > remaining * (9 if wide else 8)
+    sheets.export(ff, video, t, groups, out, detail=detail, compact=compact)
+    if detail:
+        index["compact"] = compact
     index["hashes"] = {p.name: fingerprint(p) for p in out.glob("*.png")}
     write_json(out / "index.json", index)
     return index
@@ -193,6 +221,8 @@ def focus(ff, args, out):
     write_json(out / "plan.json", data)
     write_json(out / "suspects.json", dict(sha256=digest, suspects=suspects))
     pages = sum(len(c["sheets"]) for c in index["contexts"])
+    if index["compact"]:
+        print("Compact full-frame sheets. The frame plan is unchanged.")
     print(f"{len(index['sheets'])} detail sheets, {pages} context sheets, {len(index['spots'])} local changes. "
           f"Both passes use {data['count']}/{count} unique frames. Use vqa queue before opening images.")
 

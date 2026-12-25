@@ -150,14 +150,33 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("![x](", (final/"report.md").read_text())
         self.assertEqual(read(final/"report.json")["decision"], "review")
 
+    def test_segment_accepts_display_rounding_and_rejects_unrelated_frame(self):
+        w = self.work
+        self.cli("frames", self.flash, "--frames", "25", "--out", w/"extra/still")
+        name = "extra/still/" + read(w/"extra/still/index.json")["frames"][0]["file"]
+        args = ("record", w, "--source", "human", "--type", "unexpected_insert",
+                "--subject", "Placeholder", "--frames", 25, "--action", "fix",
+                "--reason", "Test chart", "--evidence", name)
+        self.assertIn(name, self.cli(*args, "--segment", "1.0417", "2", code=1).stderr)
+        err = self.cli(*args, "--seen", name, "--segment", "1.042", "2", code=1).stderr
+        self.assertIn("Frame 25", err)
+        self.assertIn("0.000333", err)
+        self.cli(*args, "--seen", name, "--segment", "1.0417", "2")
+        self.assertAlmostEqual(read(w/"review.json")["findings"][0]["segment"][0], 25/24)
+
     def test_explicit_approval_with_counterevidence(self):
         first = self.report["overview"]
         decision = dict(self.template, source="human", checked=["visual_semantics"],
                         seen=first + self.proof, approve=True,
                         dismissed=[dict(target="probe:1", reason="A planned white transition.", evidence=self.proof)])
+        self.submit(decision, "overview-only", code=1)
+        self.cli("focus", self.flash, "--work", self.work)
+        decision["seen"] += ["second/" + x["file"] for x in read(self.work/"second/index.json")["sheets"]]
         out = self.submit(decision, flags=["--require-ready"])
         report = read(out/"report.json")
         self.assertEqual(report["decision"], "ready")
+        self.assertIn("本次是抽查", (out/"brief.txt").read_text(encoding="utf-8").splitlines()[0])
+        self.assertNotIn("未查项目见", (out/"brief.txt").read_text(encoding="utf-8"))
         self.assertEqual(report["findings"], [])
         self.assertEqual(report["dismissed"][0]["target"], "probe:1")
         self.assert_portable(out)
@@ -280,8 +299,10 @@ class Workflow(unittest.TestCase):
         self.assertEqual(item["type"], "silence")
         wav, = item["evidence"]
         self.assertTrue(wav.endswith(".wav"))
+        self.cli("focus", self.sound, "--work", self.work)
+        detail = ["second/" + x["file"] for x in read(self.work/"second/index.json")["sheets"]]
         data = dict(read(self.work/"review.template.json"), source="human",
-                    checked=["visual_semantics", "audio_visual_events"], seen=report["overview"],
+                    checked=["visual_semantics", "audio_visual_events"], seen=report["overview"]+detail,
                     heard=[wav], approve=True, dismissed=[dict(target=item["id"], evidence=[wav],
                                                              reason="Silent test pattern.")])
         self.submit(data, "only-an-excerpt", code=1)
@@ -399,6 +420,7 @@ class Workflow(unittest.TestCase):
         data["findings"] = rows + [dict(sample, reason="另外一处伴随断音。")]
         spoken = brief(data)
         self.assertIn("闪白共 3 处", spoken)
+        self.assertIn("3 处闪白合并成一条朗读", spoken.splitlines()[0])
         self.assertIn("1、2、3 秒", spoken)
         self.assertEqual(spoken.count("切镜处"), 1)
         self.assertIn("另外一处伴随断音", spoken)
@@ -416,6 +438,12 @@ class Workflow(unittest.TestCase):
         self.cli("record", w, "--approve", code=1)
         self.cli("record", w, "--probe", "probe:1", "--action", "dismiss",
                  "--reason", "Scripted flash", "--seen", *self.proof, "--evidence", *self.proof)
+        self.cli("record", w, "--approve", code=1)
+        self.cli("report", w, "--out", w/"partial", "--require-ready", code=3)
+        partial = (w/"partial/brief.txt").read_text(encoding="utf-8")
+        self.assertIn("抽查未完", partial.splitlines()[0])
+        self.assertNotIn("只差您点头", partial)
+        self.cli("record", w, "--seen", *["second/"+x["file"] for x in read(w/"second/index.json")["sheets"]])
         self.cli("report", w, "--require-ready", code=3)
         spoken = (w/"final/brief.txt").read_text(encoding="utf-8")
         self.assertIn("未发现需改项", spoken)
@@ -436,6 +464,7 @@ class Workflow(unittest.TestCase):
         item = read(w/"diff.json")["findings"][1]
         spoken = (w/"brief.txt").read_text(encoding="utf-8")
         self.assertIn("1 audio difference at", spoken)
+        self.assertIn("No listening was logged", spoken)
         self.assertIn("White flash.", spoken)
         self.assertNotIn("1 audio differences", spoken)
         old, new = item["evidence"]
@@ -447,6 +476,7 @@ class Workflow(unittest.TestCase):
         self.cli("report", w)
         self.assertEqual(read(w/"final/issues.json")["issues"], [])
         self.assertIn("Waves continue", (w/"final/brief.txt").read_text(encoding="utf-8"))
+        self.assertNotIn("No listening was logged", (w/"final/brief.txt").read_text(encoding="utf-8"))
         self.assertTrue((w/"final"/old).is_file())
         self.assertNotRegex((w/"final/diff.json").read_text(encoding="utf-8"), r"[\u4e00-\u9fff]")
         self.cli("report", w, "--lang", "zh", "--out", w/"translated")
@@ -463,6 +493,39 @@ class Workflow(unittest.TestCase):
                      "comparison/brief.txt", "comparison/issues.json"]:
             self.assertNotRegex((out/name).read_text(encoding="utf-8"), r"[\u4e00-\u9fff]")
         self.assert_portable(out)
+
+    def test_group_hold_and_jump_and_distinguish_audio_identity_from_listening(self):
+        ff = FFmpeg(os.getenv("FFMPEG","ffmpeg"))
+        demo, w = self.work/"footage", self.work/"held"
+        self.cli("demo", "--out", demo)
+        clean, held = demo/"after.mp4", demo/"hold.mp4"
+        ff.run("-i", clean, "-filter_complex",
+               "[0:v]split[a][b];[a][b]freezeframes=first=61:last=72:replace=60[v]",
+               "-map","[v]","-map","0:a","-c:a","copy","-c:v","libx264","-g",1,"-threads",1,"-crf",15,held)
+        self.cli("review",held,"--out",w,"--max-images",10)
+        self.cli("focus",held,"--work",w)
+        q = json.loads(self.cli("queue",w).stdout)
+        views = [row["path"] for row in q["next"]]
+        self.assertLessEqual(len(views),10)
+        self.cli("record",w,"--source","human","--seen",*views,
+                 "--probe","probe:1","--target","spot:1","--action","fix",
+                 "--reason","Hold and jump","--evidence",*views)
+        self.cli("report",w)
+        report = read(w/"final/report.json")
+        self.assertEqual(report["coverage"]["planned_full"],96)
+        finding, = report["findings"]
+        self.assertEqual(finding["addresses"], ["probe:1","spot:1"])
+        self.assertIn(73, finding["frames"])
+        self.assertTrue(finding["linked_visual"])
+        self.assertEqual(finding["linked_frames"], [72,73,74])
+        diff = self.work/"repaired"
+        self.cli("diff",held,clean,"--issues",w,"--out",diff)
+        data = read(diff/"diff.json")
+        self.assertEqual(data["findings"][0]["status"], "unconfirmed")
+        points = {point["old_frame"] for point in data["findings"][0]["points"]}
+        self.assertTrue({72,73,74} <= points)
+        self.assertEqual(data["audio"]["state"], "unchanged")
+        self.assertIn("没有试听记录", (diff/"brief.txt").read_text(encoding="utf-8"))
 
     def test_bundle_and_demo(self):
         out = self.work/"demo"

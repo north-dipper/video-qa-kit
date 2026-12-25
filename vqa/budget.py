@@ -5,7 +5,7 @@ from random import SystemRandom
 from shutil import copyfile
 
 from .media import write_json
-from .records import Packet, load_object, local, require_hash, strings, text
+from .records import Packet, load_object, local, ranges, require_hash, strings, text
 
 # Default source frames, primary images, independent images.
 MODES = {"local": (0, 0, 0), "quick": (64, 8, 0), "standard": (144, 20, 0),
@@ -87,6 +87,15 @@ def usage(p, config, data):
     for role in (main, other):
         role["left"] = min(role["left"], total["left"])
     return dict(mode=config["mode"], primary=main, peer=other, **total)
+
+
+def progress(p, full):
+    """Count unique planned positions, never the number of files or exported tiles."""
+    planned = {row["frame"] for row in p.plan.get("frames", [])}
+    missing = planned - full
+    focused = "second" in p.selections
+    return dict(focused=focused, planned=len(planned), planned_full=len(planned)-len(missing),
+                missing_full_ranges=ranges(missing), complete=focused and bool(planned) and not missing)
 
 
 def peer_receipt(p, data):
@@ -189,6 +198,17 @@ def shortlist(p, config, data, limit=None):
 
     for path in opened:
         remember(path)
+    covered = {n for n, crop in represented if crop == full}
+    progress_now = progress(p, covered) if p.plan else None
+    if progress_now:
+        # Keep the potentially long list in report.json, not every queue reply.
+        progress_now.pop("missing_full_ranges")
+    # When the remaining allowance just fits the whole-frame pages, reserve
+    # those slots before offering redundant event views or regional crops.
+    reserve = [k for k in p.overview + p.detail if not tiles(k) <= represented]
+    available = totals["primary"]["left"]
+    protect = (config["mode"] != "quick" and "second" in p.selections
+               and len(reserve) <= available)
     result, deferred, skipped, identical = [], 0, 0, 0
     def ranked():
         yield from candidates(p)
@@ -198,7 +218,8 @@ def shortlist(p, config, data, limit=None):
         if path in opened:
             continue
         coords = tiles(path)
-        if why == "detail" and len(p.tiles.get(path, ())) == 1 and p.tiles[path] <= rendered:
+        if (why == "detail" and config["mode"] == "quick"
+                and len(p.tiles.get(path, ())) == 1 and p.tiles[path] <= rendered):
             identical += 1
             continue
         if why == "extra":
@@ -209,6 +230,12 @@ def shortlist(p, config, data, limit=None):
         if redundant:
             skipped += 1
             continue
+        if protect and path not in reserve and len(result) < left:
+            combined = represented | coords
+            remaining = sum(not tiles(k) <= combined for k in reserve)
+            if remaining > available - len(result) - 1:
+                deferred += 1
+                continue
         if len(result) == left:
             deferred += 1
             continue
@@ -216,7 +243,7 @@ def shortlist(p, config, data, limit=None):
         opened.add(path)
         result.append(dict(path=path, reason=why))
     keys = [r["path"] for r in result]
-    return dict(sha256=p.digest, mode=config["mode"], usage=totals,
+    return dict(sha256=p.digest, mode=config["mode"], usage=totals, coverage=progress_now,
                 stage="local" if not config["total"] else
                       "detail" if "second" in p.selections else "overview",
                 next=result, next_pixels=meter(p, keys, len(keys))["pixels"],
@@ -303,11 +330,11 @@ def comparison(config, findings, changes, seen=(), limit=None, extras=()):
     leads = [f for f in findings if f["status"] not in ("fixed", "dismissed")]
     # Alternate issue and unexpected-change groups so a long issue list
     # cannot displace every off-list change when the allowance is small.
-    groups = rotate([rows(leads, "issue"), rows(new, "outside")])
+    fixed = [f for f in findings if f["status"] == "fixed"]
+    groups = rotate([rows(leads, "issue"), rows(new, "outside"), rows(fixed, "recheck")])
     order = [(k, "extra") for k in extras]
     order.extend(rotate(groups))
     order.extend(rotate(rows([c for c in changes if not c["outside_issues"]], "change")))
-    order.extend(rotate(rows([f for f in findings if f["status"] == "fixed"], "recheck")))
     unique = {}
     for path, why in order:
         unique.setdefault(path, why)

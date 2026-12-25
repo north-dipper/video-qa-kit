@@ -11,6 +11,7 @@ from .probe import LABELS, luma
 from .records import ranges
 
 TYPES = {**LABELS, "timestamp_gap": "时间间隔异常", "timestamp_order": "时间戳顺序异常",
+         "planned_frames": "计划中尚未看过整幅的帧", "focus_pass": "第二轮细查",
          "unexpected_insert": "无关画面或占位素材"}
 STATUS = {"present": "已确认", "unconfirmed": "证据不足", "pending": "待复核"}
 PRIORITY = {"high": "优先看", "normal": "建议看", "low": "可后看"}
@@ -80,7 +81,40 @@ def filmstrip(data):
     return "".join(html) + "</div>"
 
 
+def coverage_lead(data):
+    c = data["coverage"]
+    if "focused" not in c:
+        return ""
+    en = data.get("lang") == "en"
+    full, total = c["full_frames"], data["video"]["frame_count"]
+    seen, planned = c["planned_full"], c["planned"]
+    if not full:
+        return (f"No full frames logged out of {total}" if en else
+                f"全片 {total} 帧，还没有整幅画面的观看记录")
+    if not c["focused"]:
+        return (f"Detail pass pending. Viewed {full} of {total} frames in full" if en else
+                f"还没做第二轮细查，全片 {total} 帧，已看整幅 {full} 帧")
+    if c["complete"]:
+        if planned == total:
+            return ""
+        return (f"Sample review. All {planned} planned frames viewed out of {total} source frames" if en else
+                f"本次是抽查，全片 {total} 帧，计划的 {planned} 帧已看完")
+    if planned == total:
+        return (f"Only {full} of {total} frames viewed in full" if en else
+                f"只看了 {total} 帧里的 {full} 帧，另有 {total-full} 帧未看全")
+    return (f"Sample incomplete. Viewed {seen} of {planned} planned frames in full out of {total} source frames"
+            if en else f"抽查未完，全片 {total} 帧，计划 {planned} 帧，其中 {seen} 帧看过整幅")
+
+
 def summary(data):
+    title, lead = decision_summary(data)
+    prefix = coverage_lead(data)
+    if prefix:
+        title = prefix + (". " if data.get("lang") == "en" else "。") + title
+    return title, lead
+
+
+def decision_summary(data):
     if data.get("lang") == "en":
         return english.summary(data)
     n = len(data["findings"])
@@ -91,7 +125,7 @@ def summary(data):
         extra = f"，另有 {n-len(issues)} 条待判断" if n > len(issues) else ""
         return f"要改 {len(issues)} 处{extra}", first(issues[0])
     if data["decision"] == "ready":
-        return "复核通过", "审片人已同意交付。检查范围和未查项目见下方记录。"
+        return "复核通过", "审片人已同意交付。"
     if n:
         return f"还有 {n} 条待判断", first(ordered(data)[0])
     open_items = [s for s in data["suspects"] if s["outcome"] == "pending"]
@@ -209,10 +243,25 @@ def brief(data):
     """Plain text for screen readers. No URLs, syntax or file hashes."""
     en = data.get("lang") == "en"
     title, lead = summary(data)
-    lines = [f"{clean(data['file'])}. {title}." if en else f"{clean(data['file'])}。{title}。"]
+    groups = list(spoken_groups(data))
+    grouped = [(items, why) for items, why in groups if len(items) > 1]
+    if grouped:
+        occurrences = len(data["findings"])
+        if en:
+            title += f". {occurrences} occurrences grouped into {len(groups)} spoken " + (
+                "entry" if len(groups) == 1 else "entries")
+        else:
+            title += "。" + "，".join(
+                f"{len(items)} 处{TYPES.get(items[0]['type'], items[0].get('subject', '同类问题'))}合并成一条朗读"
+                for items, _ in grouped)
+    filename = clean(data["file"])
+    if coverage_lead(data):
+        lines = [f"{title}. File: {filename}." if en else f"{title}。文件为 {filename}。"]
+    else:
+        lines = [f"{filename}. {title}." if en else f"{filename}。{title}。"]
     if not data["findings"] and not any(s["outcome"] == "pending" for s in data["suspects"]):
         lines.append(clean(lead))
-    for items, reason in spoken_groups(data):
+    for items, reason in groups:
         item = items[0]
         fix = item.get("action") == "fix"
         start, end = map(fmt, item["segment"])

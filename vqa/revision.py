@@ -41,10 +41,35 @@ def anchor_versions(reason, data):
     return re.sub(r"旧版|新版|\b(?:old|new) (?:version|cut)\b", name, reason, flags=re.IGNORECASE)
 
 
+def history_entry(data):
+    """Retain the events of a comparison without reopening closed issues."""
+    return dict(before=data["old"]["file"], after=data["new"]["file"],
+                old_sha256=data["old"]["sha256"], sha256=data["new"]["sha256"],
+                fixed=[r["type"] for r in data["findings"] if r["status"] == "fixed"],
+                added=[r["type"] for r in data["new_findings"] if r["status"] != "dismissed"])
+
+
+def read_history(data, digest):
+    from .issues import issue_type
+    history = array(data.get("history", []), "history")
+    for step in reversed(history):
+        require_hash(step, digest, "Comparison history")
+        digest = step["old_sha256"]
+        if not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("Invalid previous cut in history")
+        for name in ("before", "after"):
+            text(step[name], "comparison filename")
+        for field in ("fixed", "added"):
+            for kind in array(step[field], field):
+                issue_type(kind, "Comparison history")
+    return history
+
+
 def carry(data):
     """Use the new cut's coordinate system. Do not reset closed issues to pending."""
     new = data["new"]
-    result = dict(sha256=new["sha256"], issues=[], unmapped=[])
+    result = dict(sha256=new["sha256"], issues=[], unmapped=[],
+                  history=[*data.get("history", []), history_entry(data)])
     for key, row in rows(data):
         if row["status"] in ("fixed", "dismissed"):
             continue
@@ -53,10 +78,16 @@ def carry(data):
         target = dict(id=key, type=row["type"], reason=reason, segment=row["segment"])
         if "automatic" in row:
             target["source"] = row["source"]
+        elif "reported_by" in row:
+            target["source"] = row["reported_by"]
         elif current or row.get("measurement"):
             target.update(source="program", status="pending")
+        if row.get("linked_visual"):
+            target["linked_visual"] = True
         if current or data["same_timeline"]:
             target["frames"] = row["frames"]
+            if row.get("linked_frames"):
+                target["linked_frames"] = row["linked_frames"]
             if row.get("frame_kind") == "missing_slot":
                 target.update(frame_kind="missing_slot", neighbors=row["neighbors"])
             if "intervals" in row:
@@ -152,6 +183,7 @@ def load(root, receipt, *, recording=False):
     from .report import labels, source_name
     path = local(root, "diff.json")
     data = load_object(path)
+    read_history(data, data["old"]["sha256"])
     if "new_findings" not in data or "hashes" not in data:
         raise ValueError("Run diff again to generate a comparison with indexed evidence")
     if "reviewer" in data:
@@ -201,7 +233,11 @@ def load(root, receipt, *, recording=False):
         if row is None:
             raise ValueError(f"Unknown or already resolved comparison row: {key}")
         proof = labels(decision, "evidence")
-        if not set(proof) <= viewed or not covers(row, proof, extras, key):
+        missing = sorted(set(proof) - viewed)
+        if missing:
+            raise ValueError(f"Register evidence for {key} in --seen or --heard before citing: " +
+                             ", ".join(missing))
+        if not covers(row, proof, extras, key):
             raise ValueError(f"Log and cite all comparison points for {key} using matching frame sheets or these files: " +
                              (", ".join(row["evidence"]) or "no matching evidence, inspect the cuts separately"))
         verdict = decision["verdict"]

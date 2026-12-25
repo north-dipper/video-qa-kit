@@ -56,7 +56,7 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(row["status"], "unconfirmed")
         args = ("--source", "ai:test", "--issue", "issue:1", "--verdict", "fixed",
                 "--reason", "Restored lettering. [link](https://example.org/)")
-        self.cli("record", folder, *args, "--evidence", file, ok=False)
+        self.assertIn(file, self.cli("record", folder, *args, "--evidence", file, ok=False).stderr)
         self.cli("record", folder, *args, "--seen", other, "--evidence", other, ok=False)
         self.cli("record", folder, *args, "--seen", "../x.png", "--evidence", "../x.png", ok=False)
         self.assertFalse((folder/"review.json").exists())
@@ -80,7 +80,7 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual((out/file).read_bytes(), (folder/file).read_bytes())
         self.cli("report", folder, "--lang", "en", "--out", folder/"translated")
         self.assertNotRegex((folder/"translated/diff.json").read_text(encoding="utf-8"), r"[\u4e00-\u9fff]")
-        self.assertNotIn("text_cut", (out/"issues.json").read_text(encoding="utf-8"))
+        self.assertEqual(json.loads((out/"issues.json").read_bytes())["issues"], [])
         self.cli("report", folder, "--out", folder/"gate", "--require-ready", ok=False)
         (folder/file).write_bytes(b"replaced")
         self.cli("report", folder, "--out", folder/"changed", ok=False)
@@ -118,7 +118,10 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(json.loads((b/"diff.json").read_bytes())["findings"][0]["status"], "fixed")
         summary = (b/"brief.txt").read_text(encoding="utf-8")
         self.assertIn("黑场", summary)
-        self.assertNotIn("闪白", summary)
+        self.assertIn("已修复闪白", summary)
+        self.assertIn("共对照 3 版", summary)
+        self.assertEqual(summary.count("闪白"), 1)
+        self.assertEqual(json.loads((b/"issues.json").read_bytes())["history"][0]["added"], ["black_frames"])
         self.assertNotIn("淡入淡出", summary)
         # Six pairs would exceed the five-image allowance. Verify the same
         # measurement from a single indexed sheet of the corrected cut.
@@ -208,6 +211,24 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(d["findings"][0]["status"], "present")
         self.assertEqual(d["changes"], [])
         self.assertEqual(d["audio"]["state"], "absent")
+        self.assertIn("内容完全相同", (self.root/"unchanged/brief.txt").read_text(encoding="utf-8"))
+
+    def test_linked_content_needs_review_and_keeps_original_source(self):
+        items = [dict(type="flash_frame", frame=14, source="human", linked_visual=True,
+                      reason="Also check the cut after this flash")]
+        d = self.compare(self.flash,self.base,items,"linked")
+        self.assertEqual(d["findings"][0]["status"], "unconfirmed")
+        self.assertEqual(d["findings"][0]["reported_by"], "human")
+        folder = self.root/"linked"
+        self.assertIn("审片人此前登记", (folder/"brief.txt").read_text(encoding="utf-8"))
+        handoff = json.loads((folder/"issues.json").read_bytes())
+        self.assertEqual(handoff["issues"][0]["source"], "human")
+        self.assertTrue(handoff["issues"][0]["linked_visual"])
+        handoff["history"][0]["sha256"] = "0"*64
+        invalid = self.root/"broken-chain.json"
+        invalid.write_text(json.dumps(handoff))
+        self.assertIn("history",self.cli("diff", self.base,self.detail,"--issues",invalid,
+                                        "--out",self.root/"broken",ok=False).stderr)
 
     def test_small_local_edit_between_discrete_issue_frames(self):
         d = self.compare(self.base, self.detail, [{"frames": [10, 50]}], "sparse")

@@ -26,8 +26,9 @@ class Cut:
 
 
 def read_issues(path, old):
+    history = []
     if path is None:
-        return []
+        return [], history
     if path.is_dir():
         data = revision.current_issues(path)
     else:
@@ -39,6 +40,7 @@ def read_issues(path, old):
             raise ValueError("Some issues have no corresponding interval. Re-anchor unmapped issues before comparing")
         if data.get("sha256", old.sha) != old.sha:
             raise ValueError("Issue report belongs to a different old video")
+        history = revision.read_history(data, old.sha)
         data = data.get("findings", data.get("issues"))
     if not isinstance(data, list):
         raise ValueError("Expected an issue list or a report containing findings")
@@ -81,11 +83,19 @@ def read_issues(path, old):
                              str(obj.get("reason", "")), issue_id=obj.get("id", i))
         if obj.get("source", "program") == "program" and obj.get("status") == "pending":
             item["measurement"] = True
+        elif obj.get("source") and obj["source"] != "program":
+            item["reported_by"] = obj["source"]
+        if obj.get("linked_visual"):
+            item["linked_visual"] = True
+            anchors = obj.get("linked_frames", [])
+            if not isinstance(anchors, list) or not all(type(n) is int and n in ns for n in anchors):
+                raise ValueError(f"Linked frame outside issue {i}")
+            item["linked_frames"] = sorted(set(anchors))
         # A list of isolated frames does not claim the entire intervening scene.
         if "segment" not in obj and "time" not in obj and len(ns) < ns[-1] - ns[0] + 1:
             item["intervals"] = [[float(t.times[n]), t.stop(n)] for n in ns]
         result.append(item)
-    return result
+    return result, history
 
 
 def overlap(left, right):
@@ -97,7 +107,7 @@ def verdict(issue, old, new):
     if a < new.t.times[0] - 1e-6 or b > new.t.end + 1e-6:
         return "unconfirmed", "新版没有覆盖原区间。"
     kind = issue["type"]
-    if kind not in REPEATABLE:
+    if kind not in REPEATABLE or issue.get("linked_visual"):
         return "unconfirmed", "需按原问题复看，画面差值不能证明内容是否修好。"
     if kind in SOUND and not (old.t.has_audio and new.t.has_audio):
         return "unconfirmed", "缺少可对照的音轨。"
@@ -151,6 +161,13 @@ def review(issues, comp, old, new):
             indices = sorted(i for i in indices if i < len(comp.old) and comp.old[i] in ns)
         else:
             indices = sorted({windows[0][0], peak, windows[-1][1]})
+            # A motion jump can be just before the last frame of a hold's
+            # wider context. Keep the actual transition on the evidence list.
+            for n in issue.get("linked_frames", []):
+                j = int(comp.old.searchsorted(n))
+                if j < len(comp.old) and comp.old[j] == n:
+                    indices.append(j)
+            indices = sorted(set(indices))
         if not indices:
             indices = [peak]
         issue["points"] = [describe_point(comp, i, old, new) for i in indices]
@@ -314,7 +331,7 @@ def run(ff, args, out):
     config = budget.for_args(args)
     masters = mixes.compare(ff, *args.mixes) if args.mixes else None
     old = Cut(ff, args.video)
-    issues = read_issues(args.issues, old)
+    issues, history = read_issues(args.issues, old)
     new = Cut(ff, args.new)
     comp = compare.differences(ff, args, old.t, new.t)
     sound = soundtrack(ff, old, new, issues, out)
@@ -338,7 +355,7 @@ def run(ff, args, out):
         checked.append("mix_change")
     else:
         unchecked.append("mix_change")
-    data = dict(old=old.info(), new=new.info(), checked=checked, unchecked=unchecked,
+    data = dict(old=old.info(), new=new.info(), history=history, checked=checked, unchecked=unchecked,
                 alignment="nearest_pts", common_segment=[float(comp.times[0]), float(comp.end)],
                 block_threshold=compare.BLOCK_THRESHOLD, grid=[compare.WIDTH, compare.HEIGHT],
                 findings=issues, new_findings=fresh, changes=changes, audio=sound, mixes=masters,

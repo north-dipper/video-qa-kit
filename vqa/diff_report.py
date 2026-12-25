@@ -2,6 +2,7 @@
 import html
 import re
 from urllib.parse import quote
+from collections import Counter
 
 from .english import LABELS
 from .probe import LABELS as ZH, luma
@@ -118,7 +119,7 @@ NAMES = {**ZH, "visual": "画面", "audio": "声音", "motion_jump": "动作跳�
          "unexpected_insert": "无关画面或占位素材"}
 SOUND = {"added": "新版增加了音轨。", "removed": "新版移除了音轨。",
          "absent": "两版都没有音轨。", "channel_change": "声道数改变，未逐点比较。",
-         "unchanged": "无变化。两版解码到 48 kHz、16 位后的音频采样逐点一致。",
+         "unchanged": "两版解码到 48 kHz、16 位后的音频采样逐点一致。",
          "below_threshold": "解码采样有差异，未达提示阈值。",
          "review": "成片中有差异待试听，仅凭成片无法判断原因。",
          "shifted": "校正整体偏移后，重叠部分没有明显的局部改动。",
@@ -177,6 +178,31 @@ def decision(row, en):
     return lines
 
 
+def history_summary(steps, en):
+    """Keep earlier outcomes out of the current unresolved issue count."""
+    def describe(types):
+        names = LABELS if en else NAMES
+        labels = []
+        for kind, count in Counter(types).items():
+            name = names.get(kind, kind.replace("_", " "))
+            labels.append(name if count == 1 else f"{name} × {count}")
+        return (", " if en else "、").join(labels)
+
+    lines = []
+    for step in steps:
+        before, after = (" ".join(step[k].split()) for k in ("before", "after"))
+        actions = []
+        if step["fixed"]:
+            actions.append(("fixed " if en else "已修复") + describe(step["fixed"]))
+        if step["added"]:
+            actions.append(("new alerts for " if en else "新增提示为") + describe(step["added"]))
+        if not actions:
+            actions.append("no fixes or new alerts" if en else "无修复或新增提示")
+        lines.append(f"{before} to {after}, {', '.join(actions)}." if en else
+                     f"{before} 到 {after}，{'，'.join(actions)}。")
+    return " ".join(lines)
+
+
 def brief(data, handoff):
     """Spoken conclusions. Keep detector results distinct from reviewer decisions."""
     en = data["lang"] == "en"
@@ -188,6 +214,14 @@ def brief(data, handoff):
              f"{counted(len(fresh), 'new alert')}. {counted(left, 'open item')} on the list." if en else
              f"两版对照。从 {before} 到 {after}。旧问题共 {len(old)} 条，已修复 {fixed} 条。"
              f"新增 {len(fresh)} 条检测提示。问题单上还有 {left} 条待处理。"]
+    if data.get("history"):
+        count = len(data["history"]) + 2
+        recap = history_summary(handoff["history"], en)
+        lines[0] = (f"Across {count} cuts. {recap} {counted(left, 'open item')} remaining." if en else
+                    f"共对照 {count} 版。{recap}当前还有 {left} 条待处理。")
+    if data["old"]["sha256"] == data["new"]["sha256"]:
+        lines.insert(0, "The two files are identical. Check the selected cuts." if en else
+                     "两份文件内容完全相同，请核对是否选对版本。")
     for row in sorted(old + fresh, key=lambda r: r["status"] in ("fixed", "dismissed")):
         start, end = (f"{s:.4f}".rstrip("0").rstrip(".") for s in row["segment"])
         kind = row["type"]
@@ -198,12 +232,14 @@ def brief(data, handoff):
             note = ""
         note = " ".join(note.split())
         if en:
-            source = "Reviewer" if reviewed else "Detector"
+            source = "Reviewer" if reviewed else ("Previously reported by a reviewer, automatic check"
+                                                  if row.get("reported_by") else "Detector")
             name = LABELS.get(kind, kind.replace("_", " "))
             when = f"Samples starting at {start}" if "intervals" in row else f"{start} to {end}"
             lines.append(f"{when} seconds. {name.capitalize()}. {source} — {status}. {note}".strip())
         else:
-            source = "审片人复核" if reviewed else "程序检测"
+            source = "审片人复核" if reviewed else ("审片人此前登记，本轮程序初判"
+                                                 if row.get("reported_by") else "程序检测")
             name = NAMES.get(kind, kind)
             when = f"从 {start} 秒起的离散取样" if "intervals" in row else f"{start} 至 {end} 秒"
             lines.append(f"{when}，{name}。{source}，{STATUS[status]}。{note}")
@@ -220,7 +256,10 @@ def brief(data, handoff):
               "changed": "Audio changes detected.", "channel_change": "Channel count changed.",
               "below_threshold": "Audio differences below threshold.", "review": "Check audio excerpts.",
               "shifted": "Audio shifted."}
-    lines.append((states if en else SOUND)[sound["state"]])
+    sound_note = (states if en else SOUND)[sound["state"]]
+    if sound["state"] != "absent" and not data.get("reviewer", {}).get("heard"):
+        sound_note += " No listening was logged for this comparison." if en else "本次对照没有试听记录。"
+    lines.append(sound_note)
     if sound.get("offset_ms"):
         offset = sound["offset_ms"]
         lines.append(f"New audio is {abs(offset):g} ms {'late' if offset > 0 else 'early'}." if en else
