@@ -6,6 +6,7 @@ from collections import Counter
 
 from .english import LABELS
 from .probe import LABELS as ZH, luma
+from .render import sentence
 
 VERDICTS = {
     "新版没有覆盖原区间。": "The new edit does not cover this interval.",
@@ -44,6 +45,8 @@ def english_markdown(data):
         cut = data[label]
         lines.append(f"{label.capitalize()} cut {plain(cut['file'])} · {cut['sha256'][:8]} · {cut['frame_count']} frames · "
                      f"{time([cut['start_s'], cut['end_s']])}. Sections outside the overlap are not compared.")
+    for note in data.get("reviewer", {}).get("unchecked", []):
+        lines.append("Not checked — " + plain(note))
     if data["findings"]:
         lines.append("## Previous issues")
     for row in data["findings"] + data["new_findings"]:
@@ -155,8 +158,32 @@ def chinese_descriptions(data):
         row["reason"] = f"无损终混有 {row['changed_samples']} 个采样位置不同。"
 
 
+def level_note(row, en, *, short=False):
+    """Decoded sample levels on the reported interval, not a listening verdict."""
+    levels = row.get("levels")
+    if not levels:
+        return ""
+    def side(values):
+        if values["all_zero"]:
+            return "all samples zero" if en else "采样全为零"
+        rms = values["rms_dbfs"]
+        parts = [f"RMS {rms:g} dBFS" if en else f"有效电平 {rms:g} dBFS"]
+        if not short or row["type"] == "clipping":
+            peak = values["peak_dbfs"]
+            hits = values["near_full_scale_samples"]
+            parts.append(f"sample peak {peak:g} dBFS" if en else f"采样峰值 {peak:g} dBFS")
+            if row["type"] == "clipping":
+                parts.append(f"{hits} near-full-scale sample positions" if en else f"{hits} 个采样位置接近满幅")
+        return (", " if en else "，").join(parts)
+    old, new = side(levels["old"]), side(levels["new"])
+    return (f"At the same playback times, old cut {old}, new cut {new}." if en else
+            f"同一时段，旧版{old}，新版{new}。")
+
+
 def decision(row, en):
     lines = []
+    if levels := level_note(row, en):
+        lines.append(levels)
     if luma(row, en):
         lines.append(luma(row, en))
     if "automatic" in row:
@@ -236,13 +263,14 @@ def brief(data, handoff):
                                                   if row.get("reported_by") else "Detector")
             name = LABELS.get(kind, kind.replace("_", " "))
             when = f"Samples starting at {start}" if "intervals" in row else f"{start} to {end}"
-            lines.append(f"{when} seconds. {name.capitalize()}. {source} — {status}. {note}".strip())
+            line = f"{when} seconds. {name.capitalize()}. {source} — {status}. {note}"
         else:
             source = "审片人复核" if reviewed else ("审片人此前登记，本轮程序初判"
                                                  if row.get("reported_by") else "程序检测")
             name = NAMES.get(kind, kind)
             when = f"从 {start} 秒起的离散取样" if "intervals" in row else f"{start} 至 {end} 秒"
-            lines.append(f"{when}，{name}。{source}，{STATUS[status]}。{note}")
+            line = f"{when}，{name}。{source}，{STATUS[status]}。{note}"
+        lines.append((sentence(line, en) + (" " if en else "") + level_note(row, en, short=True)).strip())
     extra = [s for r in data["changes"] for s in r["outside_issues"]
              if not any(f["points"] and f["segment"][0] <= s[0]+1e-6 and f["segment"][1] >= s[1]-1e-6
                         for f in fresh)]
@@ -284,6 +312,8 @@ def brief(data, handoff):
     if not data["same_timeline"]:
         lines.append("Timelines differ. Check the shot positions." if en else "时间线不同，请核对镜头位置。")
     if "reviewer" in data:
+        for note in data["reviewer"].get("unchecked", []):
+            lines.append(("Not checked — " if en else "未核对的部分。") + note)
         n = len(data["reviewer"]["seen"])
         m = len(data["reviewer"]["heard"])
         lines.append(f"Reviewed {counted(n, 'image')} and {counted(m, 'audio excerpt')}." if en else
@@ -291,7 +321,7 @@ def brief(data, handoff):
         if n > data["viewing"]["primary"]:
             lines.append("Image allowance exceeded." if en else "已超过本次看图上限。")
     lines.append("This comparison does not approve delivery." if en else "本次对照只核对修改情况，未作整片交付判断。")
-    return "\n\n".join(lines)+"\n"
+    return "\n\n".join(sentence(line, en) for line in lines)+"\n"
 
 
 def counted(n, noun):
@@ -388,6 +418,8 @@ def markdown(data):
             lines.extend([f"{label}开头 {start-cut['start_s']:.4f} 秒没有对应画面。", ""])
         if cut["end_s"] > end + 1e-6:
             lines.extend([f"{label}末尾 {cut['end_s']-end:.4f} 秒没有对应画面。", ""])
+    for note in data.get("reviewer", {}).get("unchecked", []):
+        lines.extend(["未核对的部分。" + plain(note), ""])
 
     if issues:
         lines.extend(["## 逐条复核", ""])

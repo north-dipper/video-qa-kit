@@ -287,17 +287,20 @@ def sound_evidence(ff, paths, old, new, issues, out, events, kind):
             event["evidence"].append(name)
 
 
-def soundtrack(ff, old, new, issues, out):
+def scan_tracks(ff, old, new):
     for cut in (old, new):
         if cut.t.has_audio:
             stats = audio.inspect(ff, cut.path, None)
             cut.audio_end = stats["duration_s"]
             cut.findings.extend(probe.sound_findings(cut.t, stats))
+
+
+def soundtrack(ff, old, new, issues, fresh, out):
     if not old.t.has_audio or not new.t.has_audio:
         state = "added" if new.t.has_audio else "removed" if old.t.has_audio else "absent"
         return dict(state=state, changes=[])
     paths = old.path, new.path
-    result = compare.sound(ff, *paths)
+    result = compare.sound(ff, *paths, findings=issues + fresh)
     sound_evidence(ff, paths, old, new, issues, out, result["changes"], "audio_change")
     sound_evidence(ff, paths, old, new, issues, out, result.get("candidates", []), "audio_candidate")
     return result
@@ -334,9 +337,10 @@ def run(ff, args, out):
     issues, history = read_issues(args.issues, old)
     new = Cut(ff, args.new)
     comp = compare.differences(ff, args, old.t, new.t)
-    sound = soundtrack(ff, old, new, issues, out)
+    scan_tracks(ff, old, new)
     review(issues, comp, old, new)
     fresh = new_detections(old, new, comp)
+    sound = soundtrack(ff, old, new, issues, fresh, out)
     changes = video_changes(comp, old, new, issues)
     issue_audio(ff, old, new, issues + fresh, sound, out)
     render_pairs(ff, old, new, issues + fresh + changes, out)

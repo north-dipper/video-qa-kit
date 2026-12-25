@@ -459,8 +459,8 @@ def record(args):
     single = any((args.probe, args.target, args.type, args.frames, args.subject, args.segment,
                   args.action, args.confidence, args.status))
     if is_diff:
-        if single or args.approve or args.checked or args.unchecked:
-            raise ValueError("For a diff use --issue, --verdict, --reason and --evidence")
+        if single or args.approve or args.checked:
+            raise ValueError("For a diff use --issue, --verdict, --reason and --evidence, or --unchecked for gaps")
         revision.record(root, data, args)
     else:
         if args.issue or args.verdict:

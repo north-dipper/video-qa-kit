@@ -125,15 +125,60 @@ class Comparison:
                     block=[x, y, BLOCK, min(BLOCK, HEIGHT - y)])
 
 
-def estimate_shift(ff, old, new):
+class SegmentLevels:
+    """Measure the same playback interval on each cut before shift correction."""
+    def __init__(self, findings):
+        self.pending = []
+        self.position = 0
+        for row in findings:
+            if row["type"] not in ("silence", "clipping") or "intervals" in row:
+                continue
+            start, end = (round(s * audio.SR) for s in row["segment"])
+            if 0 <= start < end:
+                self.pending.append((start, end, row, np.zeros((2, 3), dtype=np.float64)))
+        self.pending.sort(key=lambda entry: entry[0], reverse=True)
+        self.active = []
+
+    def add(self, x, y):
+        n = min(len(x), len(y))
+        if not n:
+            return
+        stop = self.position + n
+        while self.pending and self.pending[-1][0] < stop:
+            self.active.append(self.pending.pop())
+        for start, end, row, stats in self.active:
+            a, b = max(0, start-self.position), min(n, end-self.position)
+            for totals, block in zip(stats, (x, y)):
+                samples = np.abs(block[a:b])
+                totals[0] += np.sum(samples**2, dtype=np.float64)
+                totals[1] = max(totals[1], samples.max())
+                totals[2] += np.count_nonzero(samples.max(axis=1) >= .999)
+            if end <= stop:
+                count, channels = end-start, x.shape[1]
+                levels = dict(sample_rate=audio.SR, channels=channels, samples_per_channel=count,
+                              time_base="playback", segment=[start/audio.SR, end/audio.SR])
+                for key, (energy, peak, hits) in zip(("old", "new"), stats):
+                    levels[key] = dict(
+                        rms_dbfs=round(10*math.log10(energy/(count*channels)), 2) if energy else None,
+                        peak_dbfs=round(20*math.log10(peak), 2) if peak else None,
+                        all_zero=not bool(peak), near_full_scale_samples=int(hits))
+                row["levels"] = levels
+        self.active = [entry for entry in self.active if entry[1] > stop]
+        self.position = stop
+
+
+def estimate_shift(ff, old, new, findings=()):
     """Only compensate a whole-track shift when independent windows agree."""
     offsets = []
     windows = 0
+    meter = SegmentLevels(findings)
     with audio.pcm(ff, old, None) as a, audio.pcm(ff, new, None) as b:
         if a.getnchannels() != b.getnchannels():
             return None, 0, 0
         while True:
             x, y = audio.read_block(a), audio.read_block(b)
+            if meter.pending or meter.active:
+                meter.add(x, y)
             if min(len(x), len(y)) < audio.SR // 4:
                 break
             windows += 1
@@ -238,9 +283,9 @@ def change_spans(strong, grow, db, ratio):
             start = end + 1
 
 
-def sound(ff, old, new):
+def sound(ff, old, new, *, findings=()):
     """Compare 100 ms windows in the overlap after correcting for a constant delay."""
-    offset, matched, windows = estimate_shift(ff, old, new)
+    offset, matched, windows = estimate_shift(ff, old, new, findings)
     lag = offset or 0
     skip = [max(0, -lag), max(0, lag)]
     noise, relative, gains, peaks, tones = [], [], [], [], []

@@ -2,6 +2,8 @@
 
 ## Unreleased · 0.3.0
 
+- Compare playback levels for silence and clipping on both cuts, log listening gaps with `--unchecked`, and group regularly spaced flashes in the spoken brief.
+
 - Lead with partial or sampled viewing coverage and require every planned full frame before approval. Reserve sheet space when the image allowance is tight.
 - Recap earlier revisions, distinguish matching audio from listening, and carry reviewer attribution. Link related movement and detector events, accept displayed start times and check for duplicate inputs with `--previous`.
 

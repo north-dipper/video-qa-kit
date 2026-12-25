@@ -255,7 +255,7 @@ def load(root, receipt, *, recording=False):
         row["automatic"] = dict(status=row["status"], verdict=row.get("verdict"))
         row["review_evidence"] = proof
         row.update(source=author, status=verdict, verdict=text(decision["reason"], "review reason"))
-    data["reviewer"] = dict(source=author, seen=seen, heard=heard)
+    data["reviewer"] = dict(source=author, seen=seen, heard=heard, unchecked=labels(receipt, "unchecked"))
     return data
 
 

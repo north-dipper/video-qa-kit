@@ -457,6 +457,53 @@ class Workflow(unittest.TestCase):
         self.assertTrue(read(w/"approved/report.json")["reviewer"]["approve"])
         self.cli("record", w, "--checked", "visual_semantics", code=1)
 
+    def test_regular_flashes_keep_distinct_evidence_and_end_sentences(self):
+        from vqa.render import brief, sentence
+        data = self.report
+        sample = data["findings"][0]
+        data["findings"] = [
+            dict(sample,frames=[n],segment=[n/24,(n+1)/24],reason=f"第{n}帧{note}。请确认转场")
+            for n,note in [(24,"从左到右"),(48,"从右到左"),(72,"从左到右")]]
+        result = brief(data)
+        self.assertIn("闪白共 3 处", result)
+        self.assertIn("2 秒，从右到左。", result)
+        self.assertIn("1、3 秒，从左到右。", result)
+        self.assertEqual(result.count("请确认转场。"),1)
+        self.assertEqual(sentence("Approved!",True),"Approved!")
+        self.assertEqual(sentence("Check it",True),"Check it.")
+        self.assertEqual(sentence("已核过。",False),"已核过。")
+        self.assertFalse(data["findings"][0]["reason"].endswith("。"))
+        data["findings"][1]["action"]="fix"
+        self.assertNotIn("合并成一条", brief(data))
+        data["findings"][1].pop("action")
+        data["findings"][1]["segment"]=[1.7,1.74]
+        self.assertNotIn("合并成一条", brief(data))
+
+    def test_comparison_records_unchecked_without_counting_a_listen(self):
+        demo = self.work/"limited"
+        self.cli("demo","--out",demo)
+        w = demo/"comparison"
+        self.cli("record",w,"--source","human","--unchecked","无法试听 [link](example)")
+        self.cli("report",w)
+        report = read(w/"final/diff.json")
+        self.assertEqual(report["reviewer"]["heard"],[])
+        self.assertEqual(report["reviewer"]["unchecked"],["无法试听 [link](example)"])
+        brief = (w/"final/brief.txt").read_text(encoding="utf-8")
+        self.assertIn("无法试听 [link](example)。",brief)
+        self.assertIn("没有试听记录",brief)
+        self.assertNotIn("[link](", (w/"final/report.md").read_text(encoding="utf-8"))
+        row = report["findings"][1]
+        self.assertEqual(row["levels"]["samples_per_channel"],38400)
+        self.assertTrue(row["levels"]["old"]["all_zero"])
+        self.assertFalse(row["levels"]["new"]["all_zero"])
+        self.assertIn("采样全为零",brief)
+        self.cli("record",w,"--issue","issue:2","--verdict","fixed","--reason","No proof",
+                 "--evidence",*row["evidence"],code=1)
+        self.cli("report",w,"--lang","en")
+        en = (w/"final-2/brief.txt").read_text(encoding="utf-8")
+        self.assertIn("No listening was logged",en)
+        self.assertIn("all samples zero",en)
+
     def test_audio_comparison_needs_both_actual_listens(self):
         demo = self.work/"sound-demo"
         self.cli("demo", "--out", demo, "--lang", "en")

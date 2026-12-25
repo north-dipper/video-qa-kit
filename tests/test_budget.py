@@ -242,6 +242,7 @@ class BudgetTests(unittest.TestCase):
 
     def test_duplicate_warning_uses_content_and_only_named_workspaces(self):
         w = self.take("standard")
+        write_json(w/"review.json",receipts(w,Packet(w).overview))
         copy = self.loc/"renamed.mp4"
         shutil.copyfile(self.video, copy)
         self.assertIn("Identical video",cli("review", copy, "--out", w,code=1))
@@ -250,6 +251,11 @@ class BudgetTests(unittest.TestCase):
         self.assertFalse((self.loc/"again").exists())
         cli("review", self.still, "--out",self.loc/"again","--previous",w)
         self.assertNotEqual(get(w/"report.json")["sha256"], get(self.loc/"again/report.json")["sha256"])
+        self.assertFalse((self.loc/"again/review.json").exists())
+        new = get(self.loc/"again/report.json")
+        self.assertNotIn("reviewer",new)
+        self.assertEqual(new["usage"]["images"],0)
+        self.assertEqual(new["coverage"]["viewed"],0)
 
     def test_comparison_offers_a_fixed_point_among_open_rows(self):
         rows = [dict(status="fixed",evidence=["repaired.png"]),

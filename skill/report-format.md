@@ -47,9 +47,12 @@
 vqa record out --target suspect:s1 spot:1 --type motion_jump --subject 杯子 --frames 24 25 --action decide --reason "杯子在两帧间移到另一只手" --evidence second/spot-001-001.png
 vqa record out --type audio --subject 爆音 --segment 1.2 1.4 --action fix --reason "切点有短促爆音" --evidence extra/sound/audio.wav
 vqa record out --target suspect:s2 --action dismiss --reason "杯子被前景遮挡，移开后仍在" --evidence second/context-002-001.png
+vqa record out --probe probe:1 --action dismiss --reason "制作说明指定一帧快门闪光，前后动作连续。" --evidence second/event-001-001.png
 ```
 
 默认状态为 present，证据有限时用 `--status unconfirmed --action decide`。可选 `--confidence low`、`medium` 或 `high`。对照目录使用单独的 `--issue` 和 `--verdict`，步骤见 [SKILL.md](SKILL.md)。
+
+程序候选用 `--probe`，手写疑点和局部变化用 `--target`。对照时不能试听，可用 `vqa record changes --source ai:MODEL --unchecked "没有试听条件，待核实静音是否有意。"`。这条记录只说明检查范围，不能代替试听或关闭问题。
 
 - 去向由 `addresses` 或 `dismissed` 记录。程序候选用初始报告里的编号，如 `probe:1`。局部变化用 `spot:1` 这样的编号，证据要包含变化前、当时和后一帧。首轮疑点在原编号前加 `suspect:`，如 `suspect:s1`。若几条指向同一处问题，就在同一条发现的 `addresses` 中写对应编号。新发现可省略 `addresses`。每个编号只能处理一次。
 - 确认且需要修改时用 `present` 和 `fix`。异常成立但要看创作意图时用 `present` 和 `decide`。证据不够用 `unconfirmed` 和 `decide`。证据完全拿不到时不要编造，保留未处理状态，把原因记在 `unchecked`。

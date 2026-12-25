@@ -57,6 +57,18 @@ class CaseTests(unittest.TestCase):
                     for file in ("report.md", "brief.txt", "diff.json", "issues.json"):
                         content = (root/"revision"/file).read_text(encoding="utf-8")
                         self.assertNotRegex(content, r"[\u4e00-\u9fff]")
+                    if name in ("clipping","silence"):
+                        summary = (root/"revision/brief.txt").read_text(encoding="utf-8")
+                        self.assertIn("same playback times",summary)
+                        result = json.loads((root/"revision/diff.json").read_bytes())
+                        for issue in result["findings"]:
+                            old, new = (issue["levels"][side] for side in ("old","new"))
+                            if name=="clipping":
+                                self.assertGreaterEqual(old["near_full_scale_samples"],8)
+                                self.assertEqual(new["near_full_scale_samples"],0)
+                            else:
+                                self.assertTrue(old["all_zero"] or old["rms_dbfs"] < -60)
+                                self.assertGreater(new["rms_dbfs"],-60)
 
     def test_probe_against_answers(self):
         answers = json.loads((CASES / "answers.json").read_text(encoding="utf-8"))

@@ -16,6 +16,42 @@ from vqa.media import FFmpeg
 
 
 class SoundTests(unittest.TestCase):
+    def test_interval_levels_use_sample_boundaries_and_count_stereo_hits_once(self):
+        quiet = dict(type="silence", segment=[1/48000, 5/48000])
+        hot = dict(type="clipping", segment=[3/48000, 6/48000])
+        too_long = dict(type="silence", segment=[0, 1])
+        meter = compare.SegmentLevels([quiet,hot,too_long])
+        x = np.full((6,2), .5, dtype=np.float32)
+        y = np.zeros_like(x)
+        y[0] = y[5] = 1
+        meter.add(x[:4],y[:4])
+        meter.add(x[4:],y[4:])
+        meter.add(x[:0],y[:0])
+        self.assertNotIn("levels", too_long)
+        self.assertEqual(quiet["levels"]["old"]["rms_dbfs"], -6.02)
+        self.assertTrue(quiet["levels"]["new"]["all_zero"])
+        self.assertIsNone(quiet["levels"]["new"]["rms_dbfs"])
+        self.assertEqual(hot["levels"]["new"]["near_full_scale_samples"],1)
+        self.assertEqual(hot["levels"]["new"]["peak_dbfs"],0)
+        self.assertIn("接近满幅", diff_report.level_note(hot, False, short=True))
+        self.assertIn("sample peak", diff_report.level_note(hot, True))
+        json.dumps([quiet,hot], allow_nan=False)
+
+    def test_levels_follow_playback_time_even_with_a_shift_and_a_short_tail(self):
+        rng = np.random.default_rng(12)
+        x = rng.integers(-10000,10000,self.rate*5+1200)
+        y = np.roll(x, 3840)
+        y[-1200:] = 1
+        end = len(x)/self.rate
+        row = dict(type="silence", segment=[5,end])
+        result = compare.sound(self.ff,self.wav("x",x),self.wav("y",y),findings=[row])
+        self.assertAlmostEqual(result["offset_ms"],80,places=1)
+        self.assertEqual(row["levels"]["samples_per_channel"],1200)
+        self.assertFalse(row["levels"]["new"]["all_zero"])
+        self.assertEqual(row["levels"]["new"]["rms_dbfs"],-90.31)
+        self.assertAlmostEqual(row["levels"]["old"]["rms_dbfs"],
+                               10*np.log10(np.mean((x[-1200:]/32768)**2)),places=2)
+
     def test_wav_pipe_consumes_metadata_sequentially(self):
         class Pipe(io.BytesIO):
             def tell(self):

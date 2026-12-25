@@ -134,6 +134,8 @@ Pass the workspace directory to `--issues` for the current review, including any
 
 If a hold and an adjacent movement jump are one finding, combine `--probe probe:1 --target spot:1` and cite evidence for both. Check movement on both edits before marking it fixed.
 
+For two cuts, try 14 images for the first review and 6 for the comparison. For silence and clipping, the comparison reports levels for the same playback interval on both tracks when available. The detailed report includes sample peaks. If you cannot listen, run `vqa record comparison --source human --unchecked "Audio playback unavailable."` and export the report again. This leaves the listening gap visible.
+
 Divide a shared image allowance between workspaces, for example 10, 5 and 5 with `--max-images`. If six consecutive black frames were repaired, you can check all six with one image. Use `vqa frames revised.mp4 --frames 42-49 --sheet 4 --no-stills --out comparison/extra/check`, open the sheet from `vqa queue comparison`, then cite `extra/check/sheet-001.png` in both `--seen` and `--evidence`. For a measured fix or new detection, the revised cut suffices. An unconfirmed content issue requires both cuts. Keep each sheet with its original index. A comparison cannot approve the whole film.
 
 To export the optional agent skill, run `vqa skill --out ./video-review`. Keep the accompanying files together. The tool does not select a model for you. If you choose a cloud-based reviewer, check which evidence you are allowing it to read.

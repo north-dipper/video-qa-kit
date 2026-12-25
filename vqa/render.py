@@ -29,6 +29,14 @@ def clean(value):
     return " ".join(str(value).split())
 
 
+def sentence(value, en):
+    """Finish a spoken note without altering the original evidence record."""
+    note = clean(value).rstrip(",，;；:：")
+    if not note or note.rstrip('”’」』"\')）]').endswith((".", "!", "?", "。", "！", "？", "…")):
+        return note
+    return note + ("." if en else "。")
+
+
 def md(value):
     # No report text is trusted Markdown, including source filenames.
     return re.sub(r"([\\\x60*_\[\]{}()!#+|~])", r"\\\1", escape(clean(value), quote=False))
@@ -205,21 +213,79 @@ def checks(data, key):
     return sep.join(s.rstrip("。") for s in items) or "无记录"
 
 
+def short_reason(item):
+    reason = clean(item["reason"])
+    frames = item.get("frames", [])
+    if len(frames) == 1:
+        n = frames[0]
+        reason = re.sub(rf"^(?:第\s*{n}\s*帧|Frame\s+{n}\b)[，,:：\s]*",
+                        "", reason, flags=re.I) or reason
+    return reason
+
+
+def flash_runs(items):
+    """Require three equally spaced events. Leave an intervening outlier separate."""
+    items = sorted(items, key=lambda i: i["segment"][0])
+    starts = [i["segment"][0] for i in items]
+    used = set()
+    for i, start in enumerate(starts):
+        if i in used:
+            continue
+        best = [i]
+        for second in range(i+1, min(i+3, len(items))):
+            step = starts[second]-start
+            if second in used or step <= 0:
+                continue
+            run = [i, second]
+            for j in range(second+1, len(items)):
+                gap = starts[j]-starts[run[-1]]
+                if gap > step + .001001 or j > run[-1]+2:
+                    break
+                if j not in used and abs(gap-step) <= .001001:
+                    run.append(j)
+            if len(run) >= 3 and len(run) > len(best):
+                best = run
+        used.update(best)
+        yield [items[j] for j in best]
+
+
+def distinct_reasons(reasons, en):
+    """Keep a shared closing sentence once, with the distinct evidence timed."""
+    notes = [sentence(note, en) for note in reasons]
+    tails = [re.split(r"(?<=[。！？])|(?<=[.!?])\s+", note.rstrip()) for note in notes]
+    parts = [[s.strip() for s in row if s.strip()] for row in tails]
+    common = ""
+    if all(len(row) > 1 for row in parts) and len({row[-1] for row in parts}) == 1:
+        common = parts[0][-1]
+        notes = [note[:-len(common)].rstrip() for note in notes]
+    lines = [(f"At {', '.join(times)} s, " if en else f"{'、'.join(times)} 秒，") + note
+             for note, times in zip(notes, reasons.values())]
+    if common:
+        lines.append(common)
+    return (" " if en else "").join(lines)
+
+
 def spoken_groups(data):
-    """Group only identical judgements after removing a matching frame prefix."""
+    """Keep different decisions separate, even within a periodic series."""
     groups = {}
     for item in ordered(data):
-        reason = clean(item["reason"])
-        frames = item.get("frames", [])
-        if len(frames) == 1:
-            n = frames[0]
-            reason = re.sub(rf"^(?:第\s*{n}\s*帧|Frame\s+{n}\b)[，,:：\s]*",
-                            "", reason, flags=re.I) or reason
-        key = tuple(item.get(k) for k in ("type", "subject", "status", "action", "priority",
-                                           "confidence", "source"))
-        groups.setdefault((key, reason), []).append(item)
-    for (_, reason), items in groups.items():
-        yield items, reason if len(items) > 1 else clean(items[0]["reason"])
+        key = tuple(item.get(k) for k in ("type", "status", "action", "priority", "confidence", "source"))
+        periodic = item["type"] == "flash_frame" and len(item.get("frames", [])) == 1
+        detail = None if periodic else (item.get("subject"), short_reason(item))
+        groups.setdefault((key, detail), []).append(item)
+    en = data.get("lang") == "en"
+    for (_, detail), rows in groups.items():
+        for items in (flash_runs(rows) if detail is None else [rows]):
+            if len(items) == 1:
+                yield items, clean(items[0]["reason"])
+                continue
+            reasons = {}
+            for item in items:
+                reasons.setdefault(short_reason(item), []).append(fmt(item["segment"][0]))
+            if len(reasons) == 1:
+                yield items, next(iter(reasons))
+            else:
+                yield items, distinct_reasons(reasons, en)
 
 
 def spoken_dismissals(data, en):
@@ -267,7 +333,7 @@ def brief(data):
         start, end = map(fmt, item["segment"])
         if len(items) > 1:
             times = (", " if en else "、").join(fmt(i["segment"][0]) for i in items)
-            name = item.get("subject") or (english.LABELS if en else TYPES).get(item["type"], item["type"])
+            name = (english.LABELS if en else TYPES).get(item["type"], item.get("subject") or item["type"])
             when = (f"{len(items)} occurrences of {name} starting at {times} seconds" if en else
                     f"{name}共 {len(items)} 处，起点为 {times} 秒")
         else:
@@ -288,7 +354,7 @@ def brief(data):
     if absent not in ("无记录", "None"):
         lines.append("Not verified — " + absent + "." if en else "尚未查完的项目包括" + absent + "。")
     lines.extend(coverage(data))
-    return "\n\n".join(lines)+"\n"
+    return "\n\n".join(sentence(line, en) for line in lines)+"\n"
 
 
 def render(data):
