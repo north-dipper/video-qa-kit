@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.3.1](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.3.1) · 2026-12-25
 
 - Fixed the HTML report header to show “Review” in English and “审片单” in Chinese instead of the literal `{brand}` placeholder.
 

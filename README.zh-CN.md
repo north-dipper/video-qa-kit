@@ -1,6 +1,6 @@
 # Video QA Kit
 
-[English](README.md)　·　[下载 0.3.0](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.3.0)　·　[PyPI](https://pypi.org/project/video-qa-kit/)　·　[审片与补图](docs/review.md)　·　[体检与取帧](docs/probe-frames.md)　·　[比较两版](docs/diff-plan.md)
+[English](README.md)　·　[下载 0.3.1](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.3.1)　·　[PyPI](https://pypi.org/project/video-qa-kit/)　·　[审片与补图](docs/review.md)　·　[体检与取帧](docs/probe-frames.md)　·　[比较两版](docs/diff-plan.md)
 
 给做视频的人和 AI 助手用的本地审片工具。遇到一闪而过的白屏，它会把前一帧、当帧和后一帧放在一起。改完再交给它，能按上一版的问题单回到同一位置复查。
 
@@ -20,7 +20,7 @@ uvx --from "video-qa-kit[ffmpeg]" vqa demo
 
 打开 `demo/report.html`。四秒示例在第 2 秒闪白一帧，2.6 到 3.4 秒海浪声中断。听完再看 `demo/comparison/report.md` 里的新旧试听链接。海浪声是随包提供的合成环境声。播放器不支持 ALAC 时可直接听报告里的 WAV。加 `--silent` 可复现原版无声示例。加 `--lang en` 出英文报告。要试本地源码，在源码目录把 `video-qa-kit[ffmpeg]` 换成 `.[ffmpeg]`。
 
-**免安装试看**　下载 [video-qa-kit-0.3.0.zip](https://github.com/north-dipper/video-qa-kit/releases/download/v0.3.0/video-qa-kit-0.3.0.zip) 并解压。用读屏软件先听 `example/brief.txt`，或在浏览器打开 `example/report.html` 看原帧。再读 `example/comparison/brief.txt`，核对新版同一位置的结果。
+**免安装试看**　下载 [video-qa-kit-0.3.1.zip](https://github.com/north-dipper/video-qa-kit/releases/download/v0.3.1/video-qa-kit-0.3.1.zip) 并解压。用读屏软件先听 `example/brief.txt`，或在浏览器打开 `example/report.html` 看原帧。再读 `example/comparison/brief.txt`，核对新版同一位置的结果。
 
 - **一条成片**　检查解码、时间戳、画面异常和声音。拿到带原始帧号和时间的全片拼图。
 - **一个疑点**　告诉它哪几帧不对劲，它会把前后帧排在一起，也能按原片像素裁出局部。没排到和没看过的地方分开记。

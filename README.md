@@ -1,6 +1,6 @@
 # Video QA Kit
 
-[简体中文](README.zh-CN.md) · [Download 0.3.0](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.3.0) · [PyPI](https://pypi.org/project/video-qa-kit/) · [Review guide in Chinese](docs/review.md) · [Agent skill](skill/SKILL.md)
+[简体中文](README.zh-CN.md) · [Download 0.3.1](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.3.1) · [PyPI](https://pypi.org/project/video-qa-kit/) · [Review guide in Chinese](docs/review.md) · [Agent skill](skill/SKILL.md)
 
 Find a one-frame flash, see exactly where it happened, and check the same moment after the next edit. Video QA Kit scans local video and audio, collects evidence by frame number, and builds an offline report. Review it yourself or give selected frames to an assistant. The CLI makes no model calls or uploads.
 
@@ -12,7 +12,7 @@ The command runs locally in that workspace. Your assistant may charge for its ow
 
 ![The sailboat is visible in frames 47 and 49. Frame 48 is white.](docs/flash-example.png)
 
-**Try the report without installing anything.** Download [video-qa-kit-0.3.0.zip](https://github.com/north-dipper/video-qa-kit/releases/download/v0.3.0/video-qa-kit-0.3.0.zip). Extract it and open `example-en/report.html` or read `example-en/brief.txt` with a screen reader. Open `example-en/comparison/brief.txt` to check the same flash and audio dropout in the revised cut.
+**Try the report without installing anything.** Download [video-qa-kit-0.3.1.zip](https://github.com/north-dipper/video-qa-kit/releases/download/v0.3.1/video-qa-kit-0.3.1.zip). Extract it and open `example-en/report.html` or read `example-en/brief.txt` with a screen reader. Open `example-en/comparison/brief.txt` to check the same flash and audio dropout in the revised cut.
 
 ## Try it with uv
 
