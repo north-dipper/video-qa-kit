@@ -57,7 +57,7 @@ vqa --version
 vqa demo --out demo
 ```
 
-手动测试矩阵已加入 Windows，仍待实机验证。使用 PowerShell 时，前两条命令换成 `py -m venv .venv` 和 `.\.venv\Scripts\Activate.ps1`。找不到 FFmpeg 时可设置环境变量 `FFMPEG`，值为可执行文件的完整路径。也可以用 `python -m vqa` 代替 `vqa`。
+Windows 使用 PowerShell 时，前两条命令换成 `py -m venv .venv` 和 `.\.venv\Scripts\Activate.ps1`。找不到 FFmpeg 时可设置环境变量 `FFMPEG`，值为可执行文件的完整路径。不同系统和 Python 版本的结果见[手动测试记录](https://github.com/north-dipper/video-qa-kit/actions/workflows/check.yml)。
 
 打开 `demo/report.html` 看白屏前后，再读 `demo/comparison/report.md`。对照报告会说明新版同一处的白屏检测是否还会触发。两版都保存在本地。每次审新片时另用空目录。补图和写报告时沿用本次审片目录。
 

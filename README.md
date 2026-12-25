@@ -52,7 +52,7 @@ vqa --version
 vqa demo --out demo --lang en
 ```
 
-Windows is in the manual test matrix. A successful Windows run has yet to be verified. In PowerShell, replace the first two commands with `py -m venv .venv` and `.\.venv\Scripts\Activate.ps1`.
+On Windows, replace the first two commands with `py -m venv .venv` and `.\.venv\Scripts\Activate.ps1` in PowerShell. See the [manual test matrix](https://github.com/north-dipper/video-qa-kit/actions/workflows/check.yml) for results by OS and Python version.
 
 In the four-second demo, frame 48 turns white at 2 s and the water goes quiet at 2.6–3.4 s. Both effects disappear in the second cut. Listen to the WAV excerpts in the report, even if your player cannot decode the lossless ALAC track. Nothing plays automatically. Add `--silent` for the original picture-only exercise. The water sound is generated ambience, bundled with the package.
 

@@ -1,5 +1,6 @@
 """Sound comparison, including native precision and mixed timing/content changes."""
 import json
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -15,6 +16,27 @@ from vqa.media import FFmpeg
 
 
 class SoundTests(unittest.TestCase):
+    def test_wav_pipe_consumes_metadata_sequentially(self):
+        class Pipe(io.BytesIO):
+            def tell(self):
+                return 0
+
+            def seek(self, *args):
+                raise AssertionError("Cannot seek in a subprocess pipe")
+
+        # Odd-sized metadata with RIFF padding before the data chunk.
+        stream = io.BytesIO()
+        with wave.open(stream, "wb") as dest:
+            dest.setparams((1, 2, 48000, 0, "NONE", "uncompressed"))
+            dest.writeframes(bytes(240))
+        content = stream.getvalue()
+        extra = b"JUNK\x03\x00\x00\x00abc\x00"
+        size = len(content) + len(extra) - 8
+        raw = content[:4] + size.to_bytes(4, "little") + content[8:36] + extra + content[36:]
+        with wave.open(audio._WavPipe(Pipe(raw)), "rb") as reader:
+            self.assertEqual(reader.getnframes(), 120)
+            self.assertEqual(len(reader.readframes(120)), 240)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

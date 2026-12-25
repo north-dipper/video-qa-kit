@@ -69,6 +69,15 @@ def extract(ff, video, start, end, path):
            "-c:a", "pcm_s16le", path)
 
 
+class _WavPipe:
+    """Only expose forward reads. Windows pipes may report a bogus tell()
+    position, so wave must consume optional RIFF chunks without seeking.
+    The FFmpeg context owns the underlying buffered stream.
+    """
+    def __init__(self, stream):
+        self.read = stream.read
+
+
 @contextmanager
 def pcm(ff, path, measure):
     # Measure loudness and true peak before 16-bit conversion. For comparison,
@@ -81,7 +90,7 @@ def pcm(ff, path, measure):
     with ff.pipe(*source(path), "-filter_complex", graph, "-map", "[pcm]",
                  "-c:a", "pcm_s16le", "-f", "wav", "-") as (p, log):
         try:
-            audio = wave.open(p.stdout, "rb")
+            audio = wave.open(_WavPipe(p.stdout), "rb")
         except (EOFError, wave.Error) as exc:
             p.stdout.close()
             ff.finish(p, log)

@@ -2,6 +2,8 @@
 
 ## Unreleased · 0.3.0
 
+- Read streamed WAV metadata without seeking on Windows.
+
 - Added English reports, an audible dropout and repair in the demo, an offline test source, and a Windows lane in the manual matrix.
 - Added `vqa record` for explicit viewing receipts, prioritized measurement context sheets, and optional image-only demos via `--silent`.
 - Added a `video-qa-kit` console alias for uvx and detection of the optional imageio-ffmpeg wheel.
