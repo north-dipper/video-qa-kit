@@ -144,6 +144,22 @@ class SpeechChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"Old subtitles"):
                 sp.compare_cuts(None,args,old,new)
 
+    def test_only_reproduced_offsets_can_close(self):
+        item, = self.items(cues=[cue("分开",1.5,2.5)])
+        issue = dict(item, measurement=True)
+        detail = dict(pcm_sha256="pcm", words=self.words, max_cps=8, inputs={}, cues=self.cues)
+        old = SimpleNamespace(t=self.t, prior_inputs={"subtitles":"old"}, findings=[item], speech=detail)
+        new = SimpleNamespace(t=self.t, findings=[], speech=dict(detail))
+        self.assertEqual(sp.timing_verdict(issue,old,new)[0],"fixed")
+        new.findings.append(item)
+        self.assertEqual(sp.timing_verdict(issue,old,new)[0],"present")
+        new.findings.clear()
+        for change in (dict(pcm_sha256="other"),dict(words=[]),dict(cues=[]),dict(max_cps=9)):
+            new.speech=dict(detail, **change)
+            self.assertIsNone(sp.timing_verdict(issue,old,new))
+        new.speech=detail
+        self.assertIsNone(sp.timing_verdict(dict(issue,measurement=False),old,new))
+
     def test_spoken_summary_keeps_full_detail_in_report(self):
         from vqa.render import spoken_groups
         rows=[]

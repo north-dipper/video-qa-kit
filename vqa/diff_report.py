@@ -10,6 +10,8 @@ from .probe import LABELS as ZH, luma
 from .render import sentence
 
 VERDICTS = {
+    "同一条字幕仍超过检测阈值。": "The same cue still exceeds the measured limit.",
+    "原声与字幕文字一致，同一条字幕已回到检测阈值内。": "The same cue is now within limits with unchanged narration and caption text.",
     "请核对字幕、原稿或人声证据，未自动判定修复。": "Check the subtitles, script or speech. Repair not verified automatically.",
     "新版没有覆盖原区间。": "The new edit does not cover this interval.",
     "需按原问题复看，画面差值不能证明内容是否修好。": "Recheck the content. A change alone does not establish a fix.",
@@ -257,7 +259,7 @@ def brief(data, handoff):
         kind = row["type"]
         reviewed = "automatic" in row
         status = row["status"]
-        note = row["verdict"] if reviewed else row.get("reason", "")
+        note = row["verdict"] if reviewed or (kind in speech.LABELS and "verdict" in row) else row.get("reason", "")
         if not reviewed and status == "fixed":
             note = ""
         note = " ".join(note.split())

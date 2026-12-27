@@ -1,5 +1,6 @@
 """Caption and narration checks. Every text source is independently supplied."""
 from difflib import SequenceMatcher
+from hashlib import sha256
 from importlib.util import find_spec
 import re
 
@@ -234,6 +235,7 @@ def scan(ff, video, t, args, *, side=None, model=None):
     info = dict(inputs=hashes, language=language, max_cps=cps, checked=checked,
                 unchecked=[k for k in LABELS if k not in checked] + ([MISSING] if MISSING in gaps else []),
                 gaps=gaps, cues=cues,
+                pcm_sha256=sha256(x).hexdigest() if x is not None else None,
                 words=words, model=model_dir.name if model_dir else None)
     return items, info
 
@@ -272,6 +274,31 @@ def compare_cuts(ff, args, old, new):
     return dict(old=a, new=b,
                 subtitles=delta(a["cues"], b["cues"], 0) if a["cues"] and b["cues"] else None,
                 narration=delta(a["words"], b["words"], .3) if a["words"] and b["words"] else None)
+
+
+def timing_verdict(issue, old, new):
+    """Only clear a reproduced timing measurement on an otherwise identical read."""
+    if issue["type"] not in ("subtitle_sync", "subtitle_speed") or not issue.get("measurement"):
+        return None
+    a, b = getattr(old, "speech", None), getattr(new, "speech", None)
+    if not a or not b or not getattr(old, "prior_inputs", {}).get("subtitles"):
+        return None
+    if (not a["pcm_sha256"] or a["pcm_sha256"] != b["pcm_sha256"] or not a["words"]
+            or a["words"] != b["words"] or a["max_cps"] != b["max_cps"]
+            or a["inputs"].get("script") != b["inputs"].get("script")
+            or [r["text"] for r in a["cues"]] != [r["text"] for r in b["cues"]]
+            or old.t.count != new.t.count or abs(old.t.end-new.t.end) > 1e-5
+            or not np.allclose(old.t.times, new.t.times, rtol=0, atol=1e-5)):
+        return None
+    matches = [r for r in old.findings if r["type"] == issue["type"] and r["segment"] == issue["segment"]]
+    if len(matches) != 1 or (issue["type"] == "subtitle_sync" and "offsets" not in matches[0]):
+        return None
+    index = matches[0]["cue"]
+    if any(r.get("cue") == index and r["type"] == "subtitle_bounds" for r in new.findings):
+        return None
+    if any(r.get("cue") == index and r["type"] == issue["type"] for r in new.findings):
+        return "present", "同一条字幕仍超过检测阈值。"
+    return "fixed", "原声与字幕文字一致，同一条字幕已回到检测阈值内。"
 
 
 def describe_changes(data, en, short=False):

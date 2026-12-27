@@ -109,6 +109,9 @@ def verdict(issue, old, new):
         return "unconfirmed", "新版没有覆盖原区间。"
     kind = issue["type"]
     if kind in speech.LABELS:
+        measured = speech.timing_verdict(issue, old, new)
+        if measured:
+            return measured
         return "unconfirmed", "请核对字幕、原稿或人声证据，未自动判定修复。"
     if kind not in REPEATABLE or issue.get("linked_visual"):
         return "unconfirmed", "需按原问题复看，画面差值不能证明内容是否修好。"
