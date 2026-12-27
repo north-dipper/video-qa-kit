@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0
+## [0.4.0](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.4.0) · 2026-12-27
 
 - Use `diff --mode speech` to recheck captions and narration without pictures. Confirm measured timing repairs and record new findings in the comparison itself. Matching voice stems take precedence for timing, conflicting clocks are reported separately, and unchanged audio can retain earlier transcription across a revision.
 - Supply a delivery target with `review --target-lufs` to see the loudness difference and projected true peak.
