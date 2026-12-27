@@ -2,6 +2,10 @@
 
 ## 0.4.0
 
+- Use `review --mode speech` for a zero-image audio and caption review. Log measured changes separately from listening with `record --measured`. Preserve individual timing evidence when several cues share one edit.
+- Compare the stem sum with the export, show levels by line and recheck the voice stem on transcript mismatches. Include normalized transcripts, coverage and Mandarin pronunciation hints.
+- Anchor caption evidence to presentation timestamps. Set aside likely paired subtitle transitions while retaining their frame numbers. Ignore unrelated folders without a frame index under `extra/`.
+
 - Check external UTF-8 SRT timing, reading speed and wording. Compare scripts, subtitles and independently recognized speech. Flag possible masking from aligned voice and background stems.
 - Align a local read to a script with optional CPU speech recognition. Export a draft SRT and shot timeline when every token matches and the cues fit.
 - Review caption and transcript changes across cuts. Keep skipped checks visible and playback evidence available for judgment.

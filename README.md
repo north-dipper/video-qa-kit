@@ -43,10 +43,12 @@ The [Spotlight](https://spotlight-video.github.io/) scorer pairs observations by
 Have a script and an SRT file? Check reading speed and compare the text locally, even without a speech model.
 
 ```sh
-vqa review cut.mp4 --subtitles captions.srt --script script.txt --mode local --lang en --speech-language en --out scan
+vqa review cut.mp4 --subtitles captions.srt --script script.txt --mode speech --lang en --speech-language en --out scan
 ```
 
 For speech timing or a missing spoken word, [set up the optional local recognizer](docs/speech.md). It listens to the exported mix without seeing your script. The report distinguishes a measured timing offset from a possible transcription error. You can also generate a draft SRT from a narration track and compare caption revisions.
+
+Read `scan/brief.txt` first. Speech mode queues zero images and leaves picture review open. With aligned voice and background stems, the detailed report shows relative levels by line. An assistant can use `record --measured` to cite measurements without claiming playback. Check burned-in captions separately.
 
 ## First run
 

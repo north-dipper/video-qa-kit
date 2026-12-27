@@ -16,6 +16,7 @@ class Changes:
     def __init__(self):
         self.older = self.previous = self.prior = self.center = None
         self.hits = []
+        self.caption_masks = {}
         self.n = 0
 
     def add(self, gray):
@@ -57,10 +58,39 @@ class Changes:
         if score < 32:
             return
         self.hits.append((score, self.n-1, float(cx), float(cy), kind))
+        if kind == "step" and cy >= 13:
+            # Only consider narrow, centered strokes in the lower band. Do
+            # not suppress a concurrent strong step elsewhere in the shot.
+            change = (self.previous - self.older).reshape(90, 160)
+            stripe = change[65:]
+            mask = np.abs(stripe) > 35
+            rows, cols = np.nonzero(mask)
+            if (len(np.unique(cols)) >= 16 and 2 <= np.ptp(rows) <= 12
+                    and abs(np.median(cols) - 80) <= 16 and np.max(self.center[:13]) < 32
+                    and np.count_nonzero(mask) < .9*(np.ptp(rows)+1)*(np.ptp(cols)+1)):
+                self.caption_masks[self.n-1] = np.packbits([stripe > 35, stripe < -35], axis=1)
 
-    def select(self, t, limit=2):
+    def caption_steps(self, t, cues):
+        """Require both SRT edges and opposite, spatially matching contrast changes."""
+        omitted = {}
+        for i, row in enumerate(cues, 1):
+            a,b = (int(t.times.searchsorted(row[k]-1e-9)) for k in ("start","end"))
+            if a not in self.caption_masks or b not in self.caption_masks or a >= b:
+                continue
+            first, last = self.caption_masks[a], self.caption_masks[b][::-1]
+            same = np.unpackbits(first & last).sum()
+            total = np.unpackbits(first | last).sum()
+            if total and same / total >= .60:
+                for n in (a,b):
+                    omitted[n] = dict(frame=n, cue=i, time=round(float(t.times[n]), 7),
+                                      mask_overlap=round(float(same/total), 3))
+        return omitted
+
+    def select(self, t, limit=2, *, exclude=()):
         result = []
         for score, n, x, y, kind in sorted(self.hits, key=lambda hit: -hit[0]):
+            if n in exclude:
+                continue
             if any(abs(t.times[n]-t.times[r["frame"]]) < .5 for r in result):
                 continue
             w, h = max(1, round(t.width*.4)), max(1, round(t.height*.4))

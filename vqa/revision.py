@@ -82,6 +82,8 @@ def carry(data):
             target["source"] = row["source"]
         elif "reported_by" in row:
             target["source"] = row["reported_by"]
+            if row.get("measurement"):
+                target["basis"] = "measurement"
         elif current or row.get("measurement"):
             target.update(source="program", status="pending")
         if row.get("linked_visual"):

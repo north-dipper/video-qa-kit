@@ -1,5 +1,5 @@
 """English copy for built-in measurements. Never translate reviewer-supplied prose."""
-from . import speech
+from . import narration, speech
 
 LABELS = dict(decode="full decode", frame_count="frame count", timestamps="timestamps",
               planned_frames="planned frames not yet viewed in full", focus_pass="detail pass",
@@ -80,7 +80,7 @@ def coverage(data):
     u, c = data.get("usage"), data["coverage"]
     if u and u["mode"] == "local":
         lines.append("Technical scan only. No images queued for an assistant.")
-    elif u:
+    elif u and u["mode"] != "speech":
         p = u["primary"]
         lines.append(f"{u['mode'].capitalize()} review. {p['images']} of {p['limit']} images logged, {p['left']} left.")
         if u["peer"]["limit"]:
@@ -94,8 +94,9 @@ def coverage(data):
         lines.append(f"Frame budget {c['budget']}, planned {c['planned']}, exported {c['exported']}.")
     if "reviewer" in data:
         actor = data["reviewer"]
-        lines.append(f"Viewed {c['images']} images covering {c['viewed']} distinct frames "
-                     f"({c['full_frames']} full, {c['crop_only']} crop only, {c['additional_viewed']} outside plan).")
+        if not u or u["mode"] != "speech":
+            lines.append(f"Viewed {c['images']} images covering {c['viewed']} distinct frames "
+                         f"({c['full_frames']} full, {c['crop_only']} crop only, {c['additional_viewed']} outside plan).")
         if c["clips"]:
             lines.append(f"Viewed {c['clips']} clips, excluded from frame counts.")
         if data["video"]["has_audio"]:
@@ -116,6 +117,7 @@ def probe_markdown(data):
     for key, label in (("checked","Checked"), ("unchecked","Not verified")):
         lines.append(label+" — "+", ".join(LABELS.get(k,k) for k in data[key]))
     lines.extend(levels(data))
+    lines.extend(md(line) for line in narration.details(data.get("speech"), True))
     lines.append("## Review candidates")
     if not data["findings"]:
         lines.append("No alerts from this scan.")

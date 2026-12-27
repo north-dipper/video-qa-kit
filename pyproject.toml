@@ -32,6 +32,6 @@ package-dir = {"vqa.skill" = "skill", "vqa.skill.questions" = "skill/questions"}
 include-package-data = false
 
 [tool.setuptools.package-data]
-vqa = ["report.css", "water.flac"]
+vqa = ["report.css", "water.flac", "mandarin.txt"]
 "vqa.skill" = ["SKILL.md", "field-guide.md", "report-format.md"]
 "vqa.skill.questions" = ["*.md"]

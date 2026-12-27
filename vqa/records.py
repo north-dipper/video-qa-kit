@@ -104,6 +104,7 @@ class Packet:
         if len(names) != 1:
             raise ValueError("Expected one probe result in the work directory, probe/ or check/")
         self.probe = load_object(self.root / names[0])
+        self.probe_hash = fingerprint(self.root / names[0])
         self.digest = self.probe.get("sha256")
         require_hash(self.probe, self.digest, "Probe")
         self.video = self.probe["video"]
@@ -151,7 +152,7 @@ class Packet:
         extra = local(self.root, "extra")
         if extra.is_dir():
             for path in sorted(extra.iterdir()):
-                if path.is_dir():
+                if not path.is_symlink() and path.is_dir() and (path / "index.json").exists():
                     self.read_index("extra/" + path.name)
         self.read_plan()
         if self.plan and not self.selections.get("first") and self.plan.get("followups"):

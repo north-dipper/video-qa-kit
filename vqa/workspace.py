@@ -93,9 +93,9 @@ def review(ff, args, out):
     from . import report
     video = args.video
     config = budget.for_args(args)
-    guided = config["mode"] != "local"
-    if not guided and (args.budget is not None or args.timeline):
-        raise ValueError("Local mode has no frame plan. Omit --budget and --timeline")
+    guided = bool(config["primary"])
+    if not guided and (args.budget is not None or args.timeline or args.visual_only):
+        raise ValueError(f"{config['mode'].capitalize()} mode has no frame plan. Omit --budget, --timeline and --visual-only")
     digest = fingerprint(video)
     t, findings = probe.scan(ff, video, args.reference, signals=guided, options=args)
     if findings["sha256"] != digest:
@@ -108,6 +108,10 @@ def review(ff, args, out):
         if fingerprint(video) != digest:
             raise ValueError("The video changed during export")
         report.export(out, out, None, lang)
+        if config["mode"] == "speech":
+            write_json(out / "review.template.json", report.template(digest))
+            print("Picture not reviewed. Read brief.txt and report.md. Use record --measured for detector evidence.")
+            return
         print("Local measurements only. Read brief.txt. No viewing queue or external model calls.")
         return
     items = [f for f in findings["findings"] if f["type"] != "av_offset"
@@ -178,7 +182,7 @@ def optional(work, supplied, name):
 def focus(ff, args, out):
     work, video = args.work, args.video
     if not (work/"plan.json").exists() and (work/"probe/findings.json").is_file():
-        raise ValueError("No frame plan. Local mode ends after the technical scan")
+        raise ValueError("No frame plan. Local and speech modes do not use focus")
     initial = load_object(local(work, "plan.json"))
     digest = fingerprint(video)
     require_hash(initial, digest, "First plan")

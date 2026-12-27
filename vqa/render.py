@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 from urllib.parse import quote
 
-from . import english
+from . import english, narration, speech
 from .budget import NAMES
 from .probe import LABELS, luma
 from .records import ranges
@@ -90,6 +90,8 @@ def filmstrip(data):
 
 
 def coverage_lead(data):
+    if data.get("usage", {}).get("mode") == "speech":
+        return "Picture not reviewed" if data.get("lang") == "en" else "画面没审"
     c = data["coverage"]
     if "focused" not in c:
         return ""
@@ -123,6 +125,17 @@ def summary(data):
 
 
 def decision_summary(data):
+    if any(i.get("measurement_group") for i in data["findings"]):
+        # One explicit change can address many detector spans. Diff still
+        # receives all of them, including the exact timing of each cue.
+        decisions = {}
+        for i, row in enumerate(data["findings"]):
+            decisions.setdefault(row.get("measurement_group", i), row)
+        data = dict(data, findings=list(decisions.values()))
+    if not data["findings"] and data.get("usage", {}).get("mode") == "speech":
+        if data.get("lang") == "en":
+            return "Audio and caption scan complete", "No open alerts in the checks performed."
+        return "字幕与声音检查结束", "已查项目没有待处理的提示。"
     if data.get("lang") == "en":
         return english.summary(data)
     n = len(data["findings"])
@@ -155,7 +168,7 @@ def coverage(data):
         usage = data["usage"]
         if usage["mode"] == "local":
             lines.append("纯程序体检，没有安排 AI 看图。")
-        else:
+        elif usage["mode"] != "speech":
             lines.append(f"{NAMES[usage['mode']]}审片。初审看图上限 {usage['primary']['limit']} 张，"
                          f"已记 {usage['primary']['images']} 张，剩余 {usage['primary']['left']} 张。")
             if usage["peer"]["limit"]:
@@ -172,9 +185,10 @@ def coverage(data):
         actor = data["reviewer"]
         listened = ("记录了全片试听" if "source" in actor["heard"] else
                     f"试听 {len(actor['heard'])} 个选段" if actor["heard"] else "没有试听记录")
-        lines.append(f"初审看过 {c['images']} 张图，涉及 {c['viewed']} 个不同帧号。"
-                     f"其中 {c['full_frames']} 帧看过整幅，{c['crop_only']} 帧只看过局部。"
-                     f"两轮采样之外补看了 {c['additional_viewed']} 帧。")
+        if data.get("usage", {}).get("mode") != "speech":
+            lines.append(f"初审看过 {c['images']} 张图，涉及 {c['viewed']} 个不同帧号。"
+                         f"其中 {c['full_frames']} 帧看过整幅，{c['crop_only']} 帧只看过局部。"
+                         f"两轮采样之外补看了 {c['additional_viewed']} 帧。")
         if c["clips"]:
             lines.append(f"另看了 {c['clips']} 段视频，未将慢放折算为逐帧观看。")
         if v["has_audio"]:
@@ -272,7 +286,9 @@ def spoken_groups(data):
         key = tuple(item.get(k) for k in ("type", "status", "action", "priority", "confidence", "source"))
         periodic = item["type"] == "flash_frame" and len(item.get("frames", [])) == 1
         detail = None if periodic else (item.get("subject"), short_reason(item))
-        if item.get("offsets") and item["type"] == "subtitle_sync" and item["source"] == "program":
+        if item.get("measurement_group"):
+            key, detail = ("measurement",), ("decision", item["measurement_group"])
+        elif item.get("offsets") and item["type"] == "subtitle_sync" and item["source"] == "program":
             a, b = item["offsets"]
             if a*b > 0 and min(abs(a), abs(b)) > .3:
                 detail = ("sync", a > 0)
@@ -280,7 +296,7 @@ def spoken_groups(data):
     en = data.get("lang") == "en"
     for (_, detail), rows in groups.items():
         for items in (flash_runs(rows) if detail is None else [rows]):
-            if len(items) == 1:
+            if len(items) == 1 or items[0].get("measurement_group"):
                 yield items, clean(items[0]["reason"])
                 continue
             if detail and detail[0] == "sync" and items[0].get("offsets") and items[0]["type"] == "subtitle_sync":
@@ -310,9 +326,55 @@ def spoken_dismissals(data, en):
                 what = f"{english.LABELS.get(row['type'], row['type'])} at {at} seconds"
             else:
                 what = f"{at} 秒的{TYPES.get(row['type'], row['type'])}"
+        elif key.startswith("spot:"):
+            n = leads[key]["anchors"][0]
+            what = f"local change at frame {n}" if en else f"第 {n} 帧的局部变化"
         else:
             what = clean(leads[key]["observation"]).rstrip("。.")
         yield f"Dismissed — {what}. {why}" if en else f"已排除 {what}。{why}"
+
+
+def measurement_label(data, item, en):
+    if item.get("basis") != "measurement":
+        return ""
+    heard = data.get("reviewer", {}).get("heard", [])
+    if "source" in heard or set(heard).intersection(item["evidence"]):
+        return "Measured. " if en else "测量确认。"
+    return "Measured, not listened to. " if en else "测量确认，未试听。"
+
+
+def speech_scope(data, en):
+    s = data.get("speech")
+    if not s:
+        return
+    checks = set(s["checked"])
+    kinds = {r["type"] for r in data["detector"]["candidates"]}
+    names_zh = {"subtitle_bounds":"时间范围", "subtitle_speed":"阅读速度", "subtitle_script":"与定稿是否相符",
+                "subtitle_sync":"与人声是否同步", "speech_text":"听写与文字是否相符",
+                "stem_mismatch":"分轨之和与成片的差异", "voice_masking":"人声与背景的音量差",
+                "voice_low":"各句人声音量"}
+    for names, zh, label in (
+            (["subtitle_bounds", "subtitle_speed", "subtitle_script", "subtitle_sync"], "字幕", "Captions"),
+            (["speech_text"], "旁白", "Narration"),
+            (["stem_mismatch", "voice_masking", "voice_low"], "混音", "Mix")):
+        done = [k for k in names if k in checks]
+        if not done:
+            if not en:
+                yield {"字幕":"未核对外挂字幕。", "旁白":"未将成片听写与文字核对。", "混音":"未核对混音分轨。"}[zh]
+            else:
+                yield f"{label} comparison not checked."
+            continue
+        alert = bool(kinds.intersection(done))
+        if en:
+            what = ", ".join(english.LABELS[k] for k in done)
+            yield f"{label} checked — {what}. " + ("Flagged in the scan." if alert else "No alerts.")
+        else:
+            what = "、".join(names_zh[k] for k in done)
+            yield f"{zh}已查{what}，" + ("初查有提示。" if alert else "没有异常提示。")
+        incomplete = [k for k in names if k not in checks]
+        if incomplete:
+            yield ("Not checked — " + ", ".join(english.LABELS[k] for k in incomplete) + "." if en
+                   else "未核对" + "、".join(names_zh[k] for k in incomplete) + "。")
 
 
 def brief(data):
@@ -320,7 +382,7 @@ def brief(data):
     en = data.get("lang") == "en"
     title, lead = summary(data)
     groups = list(spoken_groups(data))
-    grouped = [(items, why) for items, why in groups if len(items) > 1]
+    grouped = [(items, why) for items, why in groups if len(items) > 1 and not items[0].get("measurement_group")]
     if grouped:
         occurrences = len(data["findings"])
         if en:
@@ -337,17 +399,33 @@ def brief(data):
         lines = [f"{filename}. {title}." if en else f"{filename}。{title}。"]
     if not data["findings"] and not any(s["outcome"] == "pending" for s in data["suspects"]):
         lines.append(clean(lead))
+    measured = [r for r in data["findings"] if r.get("basis") == "measurement"]
+    common_label = bool(measured and not data.get("reviewer", {}).get("heard"))
+    if common_label:
+        lines.append("Measured, not listened to. Decisions use detector evidence." if en else
+                     "以下是测量确认，未试听。")
     for items, reason in groups:
         item = items[0]
         fix = item.get("action") == "fix"
         start, end = map(fmt, item["segment"])
-        if len(items) > 1:
+        if len(items) > 1 and item.get("measurement_group"):
+            when = (f"From {start} seconds, {len(items)} related measurements" if en else
+                    f"{start} 秒起，关联 {len(items)} 条测量")
+        elif len(items) > 1:
             times = (", " if en else "、").join(fmt(i["segment"][0]) for i in items)
             name = (english.LABELS if en else TYPES).get(item["type"], item.get("subject") or item["type"])
             when = (f"{len(items)} occurrences of {name} starting at {times} seconds" if en else
                     f"{name}共 {len(items)} 处，起点为 {times} 秒")
         else:
             when = f"{start} to {end} seconds" if en else f"{start} 至 {end} 秒"
+        if not common_label:
+            reason = measurement_label(data, item, en) + reason
+        if common_label and item.get("basis") == "measurement":
+            if en:
+                lines.append(f"{when}. " + ("Change requested. " if fix else "Decision needed. ") + reason)
+            else:
+                lines.append(f"{when}，" + ("建议修改。" if fix else "待定夺。") + reason)
+            continue
         if en:
             status = "Needs changes" if fix else english.STATUS[item["status"]]
             lines.append(f"{english.PRIORITY[item['priority']]}. {when}. {status}. {reason}")
@@ -360,9 +438,19 @@ def brief(data):
             lines.append(("Check again. " if en else "还要查。") + clean(item["observation"]))
         if item.get("unviewed_ranges"):
             lines.append(("Unseen frames " if en else "该区间缺少观看记录的帧为 ")+spans(item["unviewed_ranges"], en))
-    absent = checks(data, "unchecked")
-    if absent not in ("无记录", "None"):
-        lines.append("Not verified — " + absent + "." if en else "尚未查完的项目包括" + absent + "。")
+    lines.extend(speech_scope(data, en))
+    missing = [k for k in data["unchecked"] if not k.startswith(("spot:", "suspect:")) and k not in speech.LABELS]
+    if not data.get("speech") and any(k in speech.LABELS for k in data["unchecked"]):
+        lines.append("No caption, narration or stem comparison." if en else "未核对外挂字幕、旁白和混音分轨。")
+    if data.get("usage", {}).get("mode") == "speech":
+        missing = [k for k in missing if k != "visual_semantics"]
+    for k in missing:
+        if k in data.get("reviewer", {}).get("unchecked", []):
+            lines.append(clean(k))
+            continue
+        absent = checks(dict(data, unchecked=[k]), "unchecked")
+        if absent not in ("无记录", "None"):
+            lines.append("Not verified — " + absent if en else "未核对" + absent)
     lines.extend(coverage(data))
     return "\n\n".join(sentence(line, en) for line in lines)+"\n"
 
@@ -430,6 +518,12 @@ def render(data):
         markdown.append(f"**{label}**　{md(text)}")
     for line in coverage(data):
         para(line)
+    for line in narration.details(data.get("speech"), en):
+        para(line)
+    if data.get("detector", {}).get("caption_steps"):
+        count = len(data["detector"]["caption_steps"])
+        para(f"{count} likely caption transitions set aside. No text recognition." if en else
+             f"另有 {count} 次局部变化符合字幕进出场特征，已单列，未识别画面文字。")
     heading("evidence")
     levels = {f["id"]: luma(f, en) for f in data["detector"]["candidates"] if "mean_luma_range" in f}
     if not data["findings"]:
@@ -457,6 +551,11 @@ def render(data):
                 trace += " 帧"
         html.append(f'<article id="issue-{i}"><h3><span>{time}</span>{h(label)}</h3>')
         markdown.append(f"### {time}　{md(label)}")
+        if item.get("basis") == "measurement":
+            para(measurement_label(data, item, en) + (item["reason_en"] if en else item["reason_zh"]))
+            trace += " · " + item["addresses"][0]
+        elif item["source"] == "program" and not en:
+            trace += " · " + item["id"]
         para(item["reason"])
         for target in item.get("addresses") or [item["id"]]:
             if target in levels:

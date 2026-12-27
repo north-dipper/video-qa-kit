@@ -82,7 +82,9 @@ def read_issues(path, old):
             raise ValueError(f"Frame outside the segment in issue {i}")
         item = probe.finding(kind, a, b, ns,
                              str(obj.get("reason", "")), issue_id=obj.get("id", i))
-        if obj.get("source", "program") == "program" and obj.get("status") == "pending":
+        if obj.get("basis") == "measurement" and kind in speech.LABELS:
+            item.update(measurement=True, reported_by=obj["source"])
+        elif obj.get("source", "program") == "program" and obj.get("status") == "pending":
             item["measurement"] = True
         elif obj.get("source") and obj["source"] != "program":
             item["reported_by"] = obj["source"]

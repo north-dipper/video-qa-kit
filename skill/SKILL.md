@@ -9,11 +9,30 @@ description: 审一条视频有没有瑕疵、新版有没有修好、几个候�
 
 ## 旁白与字幕
 
+只问外挂字幕、口播或混音时，选 `--mode speech`。首句说“画面没审”。不跑看图队列、focus、actions.json，不批准整片。若还要核实画面上实际显示的字、口型、遮挡或动作，选下方引导审片流程。
+
+```sh
+vqa review cut.mp4 --mode speech --subtitles captions.srt --script script.txt --speech-model MODEL --speech-language zh --stems voice.wav background.wav --out out
+```
+
+缺材料就省去对应选项。先读简报，再查 `out/report.md` 的听写全文、每句人声、背景和分轨相加的误差。分轨与成片不一致时先查版本与母带处理。成片听写漏句、人声分轨却有这句，优先查音量。两边都没识别出一个词，再看是否有对应静音。常用读音相同的汉字不能凭听写改稿。听不了时只报告测量和推断，保留同音字和语气判断。
+
+按报告里的真实 probe 编号登记，下一例只用于确实量到时间偏差时。相关的多条偏移可以在一次 `--probe` 后列出，算一项修改。缺句和错字分开记。程序把每条的原始时间都留给 diff。
+
+```sh
+vqa record out --source ai:MODEL --measured --probe probe:1 probe:2 --action fix --reason "两句字幕整体偏晚，提前起止时间。"
+vqa report out
+```
+
+测量用 `--measured`，不填帧号、时间、证据文件或收听记录。纯听写分歧只能用 decide 或保留待核。已实际试听的另用 `--heard` 登记。需要完整音轨时运行 `vqa frames cut.mp4 --audio --no-stills --out out/extra/sound`，可用随包的 FFmpeg。读回本次输出的 brief.txt，交完字幕和声音结论就停。[记录规则](report-format.md)。
+
 有外置字幕和定稿时，在 review 加 `--subtitles captions.srt --script script.txt`，不要加 `--previous`。只有字幕时也能查读速和时间范围。已安装 speech 并准备好本地模型目录时加 `--speech-model MODEL --speech-language zh`，英文旁白用 en。报告语言另用 `--lang`。成片识别独立于定稿和字幕。检查原稿、字幕、识别三者，特别留意字幕与口播一起错的情况。核听同音字、停顿和疑似漏词，不能照抄识别结果改稿。缺证据要报未查。硬字幕需另看画面。
 
 有同起点、同长度、保留实际混音音量的两条分轨时加 `--stems voice.wav background.wav`。音量接近只能提示风险。两版 diff 传 `--subtitles a.srt b.srt --script a.txt b.txt`，分轨按旧人声、旧背景、新人声、新背景排列。读新旧差异和漏查项，试听后再登记修复。报告可能包含原文和识别文字。
 
 ## 首轮
+
+以下用于需要审画面的任务。问题单按画面和疑点选读，查字读 `questions/text.md`，查声音读 `questions/audio.md`，接触或遮挡才读对应文件。动作表只在事件有明确时间、需要引导取帧时写。例如按下开关后应该亮灯，可标开关和亮灯时刻。背景灯一直亮着、无须核对动作时省略。
 
 1. `vqa review cut.mp4 --out out`，读 `out/brief.txt`。默认 standard 首审最多 20 张图。快速初筛加 `--mode quick`（8 张），deep 40 张，pro 首审 40 张、独立复核 8 张。可用 `--max-images N` 再降上限，`--budget` 限制两轮计划帧数。不要擅自加档或调用外部模型。有同起点终混加 `--reference mix.wav`。只要技术检查用 `--mode local`，交简报后停下，说明内容未审。
 2. `vqa queue out --limit 4`，从 next 打开概览。每批看完用 `vqa record out --source ai:MODEL --seen first/sheet-001.png`，替换成实际模型和实际看过的相对路径，可列多个文件。首次要填来源，后续可省略。不能把导出、排队当成看过。文字和试听另耗用量。

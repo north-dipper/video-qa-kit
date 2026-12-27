@@ -1,7 +1,7 @@
 """Local measurements and review candidates. Findings are not editorial verdicts."""
 import numpy as np
 
-from . import audio, local, speech
+from . import audio, local, narration, speech
 from .frames import stills
 from .media import decode, fingerprint, write_json
 
@@ -15,6 +15,8 @@ def runs(mask):
 def priority(item):
     """Viewing order only. A detector never decides whether to change the edit."""
     kind = item["type"]
+    if item.get("pronunciation") and item.get("action") != "fix":
+        return "low"
     if item.get("action") == "decide":
         return "normal"
     if item.get("action") == "fix" or kind in {
@@ -158,7 +160,7 @@ LABELS.update({k: v[0] for k, v in speech.LABELS.items()})
 LABELS[speech.MISSING] = "听写（未装语音识别依赖）"
 
 
-def evidence(ff, video, t, items, out):
+def evidence(ff, video, t, items, out, *, speech_only=False):
     # Keep filenames tied to actual decoded frames, even across timestamp gaps.
     groups = []
     for item in items:
@@ -170,9 +172,11 @@ def evidence(ff, video, t, items, out):
             a, b = item["frames"][0], item["frames"][-1]
             groups.append(sorted({max(0, a-1), a, b, min(t.count-1, b+1)}))
     frames = sorted({n for group in groups for n in group})
-    images, _ = stills(ff, video, frames, "scale=w='min(iw,640)':h=-1", out)
+    images, _ = stills(ff, video, [] if speech_only else frames, "scale=w='min(iw,640)':h=-1", out)
     for i, (item, group) in enumerate(zip(items, groups)):
         if group:
+            if speech_only:
+                continue
             item["evidence"] = [images[n] for n in group]
         else:
             a, b = item["segment"]
@@ -205,6 +209,7 @@ def report(data):
         lines.append("")
     else:
         lines.extend(["视频没有音轨。", ""])
+    lines.extend(md(line) for line in narration.details(data.get("speech"), False))
     lines.extend(["## 待复核", "", "帧号从 0 开始。以下是程序筛出的线索。", ""])
     if not data["findings"]:
         lines.append("本次检查未发现异常候选。")
@@ -238,17 +243,17 @@ def report(data):
 
 def scan(ff, video, reference=None, *, signals=False, options=None):
     """Share a single analysis pass with the guided review workflow."""
-    pictures = Pictures(signals=signals)
-    t = decode(ff, video, pictures.add)
-    items, cuts = pictures.analyse(t)
-    checked = ["decode", "frame_count", "timestamps", "duplicate_frame", "freeze",
-               "black_frames", "flash_frame", "cuts"]
+    speech_only = getattr(options, "mode", None) == "speech"
+    pictures = Pictures(signals=signals and not speech_only)
+    t = decode(ff, video, None if speech_only else pictures.add)
+    items, cuts = ([], []) if speech_only else pictures.analyse(t)
+    checked = ["decode", "frame_count"]
+    if not speech_only:
+        checked.extend(["timestamps", "duplicate_frame", "freeze", "black_frames", "flash_frame", "cuts"])
     unchecked = ["visual_semantics", "audio_visual_events"]
     data = dict(file=video.name, sha256=fingerprint(video),
                 video=t.info(), checked=checked, unchecked=unchecked,
                 findings=items, cuts=cuts)
-    if pictures.changes is not None:
-        data["signals"] = pictures.changes.select(t)
     if t.has_audio:
         stats = audio.inspect(ff, video, reference)
         data["audio"] = stats
@@ -268,6 +273,11 @@ def scan(ff, video, reference=None, *, signals=False, options=None):
         unchecked.extend(detail["unchecked"])
     else:
         unchecked.extend(speech.LABELS)
+    if pictures.changes is not None:
+        skipped = pictures.changes.caption_steps(t, detail["cues"]) if detail else {}
+        data["signals"] = pictures.changes.select(t, exclude=skipped)
+        if skipped:
+            data["caption_steps"] = list(skipped.values())
     items.sort(key=lambda i: i["segment"][0])
     for item in items:
         item["priority"] = priority(item)
@@ -280,7 +290,8 @@ def export(ff, video, t, data, out, lang="zh"):
     if lang == "en":
         for row in data["findings"]:
             row["reason"] = english.describe(row)
-    evidence(ff, video, t, data["findings"], out)
+    evidence(ff, video, t, data["findings"], out,
+             speech_only=data.get("viewing", {}).get("mode") == "speech")
     paths = {p for item in data["findings"] for p in item["evidence"]}
     data["hashes"] = {p: fingerprint(out / p) for p in sorted(paths)}
     data["frame_times"] = {p: round(float(t.times[int(p[6:-4])]), 9)

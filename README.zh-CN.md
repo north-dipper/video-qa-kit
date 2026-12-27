@@ -48,10 +48,12 @@ uvx --from "video-qa-kit[ffmpeg]" vqa demo
 手里有一份定稿和一份外挂 SRT，就能查漏行、错字、阅读速度和时间范围，无需先装语音识别。
 
 ```sh
-vqa review cut.mp4 --subtitles captions.srt --script script.txt --mode local --out scan
+vqa review cut.mp4 --subtitles captions.srt --script script.txt --mode speech --out scan
 ```
 
 想查旁白少念了哪个词，或者字幕比人声慢了多少，可以[启用本地听写](docs/speech.md#中文)。工具独立听成片，再与定稿和字幕对照。可从干声生成字幕草稿，也可对照两次修改。识别有误的地方需要试听。
+
+只查字幕和声音时，`--mode speech` 不安排看图。打开 `scan/brief.txt` 听结论。给了分轨后，详细报告会列出每句人声与背景的音量差。审片助手能用 `record --measured` 登记有测量依据的修改意见，报告注明是否试听。画面上的硬字幕要另查。
 
 ## 从这里开始
 

@@ -72,7 +72,7 @@ def parser():
             for field in ("seen", "heard", "checked", "unchecked"):
                 cmd.add_argument("--"+field, nargs="+", default=[], help="Append actual "+field+" entries")
             target = cmd.add_mutually_exclusive_group()
-            target.add_argument("--probe", help="Resolve one detector event, e.g. probe:1")
+            target.add_argument("--probe", nargs="+", help="One event such as probe:1, or related IDs with --measured")
             cmd.add_argument("--target", nargs="+", help="Related suspect:s1 or spot:1 IDs, optionally with --probe")
             target.add_argument("--issue", help="Diff row ID, e.g. issue:1 or new:1")
             cmd.add_argument("--verdict", choices=("fixed", "present", "unconfirmed", "dismissed"),
@@ -88,13 +88,16 @@ def parser():
             cmd.add_argument("--action", choices=("fix", "decide", "dismiss"))
             cmd.add_argument("--reason", help="Reviewer observation or counterevidence")
             cmd.add_argument("--evidence", nargs="+", help="Registered files already seen or heard")
+            cmd.add_argument("--measured", action="store_true",
+                             help="Cite an existing speech or caption --probe without claiming playback")
             continue
         if name in ("demo", "probe", "review", "report", "diff"):
             cmd.add_argument("--lang", choices=("zh", "en"), default=None if name == "report" else "zh",
                              help="Report language (default: zh). Reviewer notes stay as written.")
         if name in ("review", "diff"):
-            cmd.add_argument("--mode", choices=list(budget.MODES), default="standard",
-                             help="Image allowance: local 0, quick 8, standard 20, deep 40, pro 40 + 8")
+            cmd.add_argument("--mode", choices=[m for m in budget.MODES if name == "review" or m != "speech"],
+                             default="standard", help="Image allowance: local 0, quick 8, standard 20, deep 40, pro 40 + 8"
+                             + (", speech 0 (captions and audio only, allows records)" if name == "review" else ""))
             cmd.add_argument("--max-images", type=positive_int, help="Lower the image allowance, including peer")
         if name in ("review", "probe", "diff"):
             pair = name == "diff"

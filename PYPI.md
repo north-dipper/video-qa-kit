@@ -2,6 +2,8 @@
 
 ## Captions and narration
 
+Use `vqa review cut.mp4 --mode speech --subtitles captions.srt --out scan --lang en --speech-language en` to check a subtitle file without opening any images. Start with `scan/brief.txt`. A reviewer can record measured issues without claiming to have heard the soundtrack.
+
 With a UTF-8 SRT and an approved script, add `--subtitles captions.srt --script script.txt` to a review. For optional offline speech recognition, install `video-qa-kit[speech,ffmpeg]` and supply a local model directory. See the [speech guide](https://github.com/north-dipper/video-qa-kit/blob/main/docs/speech.md). No model weights are bundled. Reports can include transcript text.
 
 Check a local video for flashes, black frames, freezes, audio dropouts and clipping. After editing, compare the new cut against the previous issue list. Open a timestamped report in your browser or read the plain-text brief with a screen reader.

@@ -8,9 +8,9 @@ from .media import write_json
 from .records import Packet, load_object, local, ranges, require_hash, strings, text
 
 # Default source frames, primary images, independent images.
-MODES = {"local": (0, 0, 0), "quick": (64, 8, 0), "standard": (144, 20, 0),
+MODES = {"local": (0, 0, 0), "speech": (0, 0, 0), "quick": (64, 8, 0), "standard": (144, 20, 0),
          "deep": (240, 40, 0), "pro": (240, 40, 8)}
-NAMES = dict(local="纯程序", quick="快速", standard="标准", deep="深度", pro="专业")
+NAMES = dict(local="纯程序", speech="字幕与声音", quick="快速", standard="标准", deep="深度", pro="专业")
 
 
 def policy(mode, maximum=None):
@@ -54,7 +54,7 @@ def current(p):
     if config is None:
         return None  # Legacy workspaces and standalone probe output.
     config = check_config(config)
-    if not p.plan and config["mode"] != "local":
+    if not p.plan and config["mode"] not in ("local", "speech"):
         if p.selections:
             raise ValueError("Missing plan for guided review")
         return None  # Reporting directly on a guided workspace's probe/ only.
@@ -244,7 +244,7 @@ def shortlist(p, config, data, limit=None):
         result.append(dict(path=path, reason=why))
     keys = [r["path"] for r in result]
     return dict(sha256=p.digest, mode=config["mode"], usage=totals, coverage=progress_now,
-                stage="local" if not config["total"] else
+                stage=config["mode"] if not config["total"] else
                       "detail" if "second" in p.selections else "overview",
                 next=result, next_pixels=meter(p, keys, len(keys))["pixels"],
                 skipped_repeats=skipped, identical_pages=identical, deferred=deferred)

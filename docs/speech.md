@@ -7,7 +7,7 @@
 Start with a UTF-8 SRT and a plain-text script. Reports include text from your files and, if enabled, the recognized words. Keep them private when reviewing sensitive material. These checks read the supplied SRT. Inspect burned-in or embedded subtitles on screen separately.
 
 ```sh
-vqa review cut.mp4 --subtitles captions.srt --script script.txt --speech-language en --lang en --mode local --out text-check
+vqa review cut.mp4 --subtitles captions.srt --script script.txt --speech-language en --lang en --mode speech --out text-check
 ```
 
 Read `text-check/brief.txt` first. The script is optional. SRT alone checks cue bounds and reading speed. The default limit is 17 letters or digits per second for English and 8 for Mandarin, excluding spaces and punctuation. Override with `--max-cps 12`. These are adjustable screening thresholds. Check the intended audience and delivery style.
@@ -34,6 +34,24 @@ Recognition uses the first audio track and does not receive the script or captio
 
 Optionally add `--stems voice.wav background.wav`. Use synchronized stems covering the whole edit at their actual mix levels. In a 400 ms window with at least 120 ms of active voice, a background level at or above the voice RMS is a prompt to listen. This cannot determine intelligibility or recover isolated sources from a mix.
 
+## Work without pictures
+
+Use `review --mode speech` for an audio and external-caption assignment. It reads video timestamps, generates no images, and skips the visual checks. No focus pass or approval is available. Read `brief.txt` for scope, then `report.md` for the full normalized transcript, measurements, excerpts and probe IDs. A full review with the same inputs also supports measurement receipts. The detector-only `local` mode does not accept receipts.
+
+```sh
+vqa review cut.mp4 --mode speech --script script.txt --subtitles captions.srt --speech-model speech-model --speech-language en --lang en --stems voice.wav music.wav --out dialogue
+vqa record dialogue --source human --measured --probe probe:1 probe:2 --action fix --reason "Shift these two late cues earlier."
+vqa report dialogue
+```
+
+Use actual IDs, source (`human`, `engineering` or `ai:MODEL`) and reason. The example assumes two measured late cues. Group only a single change, such as several offsets, the timing and speed of the same cue, or overlapping mix findings. The brief counts one change, while diff can recheck every affected cue. Keep unrelated changes separate. Use `decide` for uncertain evidence. Measurements cannot dismiss an alert, certify playback or approve delivery. Only log `--heard` after listening. To extract the whole track, use `vqa frames cut.mp4 --audio --no-stills --out dialogue/extra/sound`.
+
+The stem check compares voice plus background against the first audio stream at 16 kHz mono. It flags residual power above 1% of export power across the cut or in a half-second window, subject to noise floors of −70 and −60 dBFS respectively. This is an approximate diagnostic. Different gain, mastering or latency can fail this test. Resolve a mismatch before acting on stem attribution. Where timings are available, compare RMS over active 10 ms bins. With three or more eligible lines, a voice level at least 8 dB below the median gets a separate alert.
+
+With consistent stems, disagreement with the expected text triggers a second local transcription on the voice track. A recovered sentence can help locate a mix issue. A missing word in both readings plus a quiet gap of at least 200 ms at or below −60 dBFS supports a request to check the source take. Transcription alone cannot prove a spoken mistake. Mandarin hints use a [subset of Unicode 16 Unihan readings](../vqa/mandarin.txt) with the Unicode license included. Single-character same-sound substitutions and tone differences stay visible at lower priority. Unknown and ambiguous readings stay unclassified.
+
+In a picture review, the tool sets aside likely subtitle transitions only when both SRT edges match opposite, similarly shaped steps in the lower picture. Inspect `detector.caption_steps` for the frame numbers. This heuristic cannot read burned-in text or rule out a simultaneous visual error.
+
 ## Compare revisions
 
 ```sh
@@ -47,7 +65,7 @@ If comparing stems, append `--stems old-voice.wav old-bed.wav new-voice.wav new-
 **只查字幕。** 提供 UTF-8 的外挂 SRT。加上纯文本定稿可查少字、多字和错字。默认每秒超过 8 个汉字或 17 个英文字母就会提示，不计空格和标点。按内容和读者调整 `--max-cps`。内嵌或烧录的字幕仍需看画面，程序不会自动读出画面中的文字。
 
 ```sh
-vqa review cut.mp4 --subtitles captions.srt --script script.txt --mode local --out text-check
+vqa review cut.mp4 --subtitles captions.srt --script script.txt --mode speech --out text-check
 ```
 
 **加上旁白。** 在独立 Python 环境运行上面 [Add offline recognition](#add-offline-recognition) 的两行安装和下载命令。也可以从另一台机器复制完整的本地模型目录。听写用 CPU，模型准备好后不需要联网或 API 密钥。只装基础包时，没做的检查会列为未查。指定的模型目录有误时会报错。中文旁白用 `--speech-language zh`，英文用 `en`。报告语言另用 `--lang` 设置。
@@ -62,3 +80,19 @@ vqa diff cut.mp4 revised.mp4 --issues check --subtitles captions.srt revised.srt
 2. 审片时程序直接听成片第一条音轨，听写时不提供定稿和字幕。起止时间相差超过 0.3 秒会提示。先听 `brief.txt`，再听相应的 WAV。重复句、同音字、繁简、专名、数字和配乐都可能干扰识别。整条音轨在内存中处理，建议先用短片。报告含识别文字，分享前检查内容。
 3. 有分轨时加 `--stems voice.wav background.wav`。按实际混音音量导出，同起点、同片长。每 400 毫秒至少有 120 毫秒人声活动时，背景有效电平达到或超过人声会提示试听。听不听得清还要实际听。
 4. 两版对照按旧、新顺序提供文件。定稿没变时同一路径填两次。分轨按旧旁白、旧背景、新旁白、新背景传四个文件。简报先读前几处差异，完整记录在 `report.md` 和 `diff.json`。字幕和人声问题要复核后再判修复。外挂文件变化时另开审片目录，省略 `--previous`。
+
+### 不看图也能交字幕和声音意见
+
+```sh
+vqa review cut.mp4 --mode speech --subtitles captions.srt --script script.txt --speech-model speech-model --stems voice.wav music.wav --out dialogue
+vqa record dialogue --source human --measured --probe probe:1 probe:2 --action fix --reason "这两条字幕整体偏晚，起止时间一起提前。"
+vqa report dialogue
+```
+
+示例假设前两条都是偏晚的字幕。用 `report.md` 里的实际编号、审片者身份和理由。多条偏移、同一条字幕的读速和时长、同一段的混音问题可分别合并为一项修改，逐条测量仍会带入两版对照。纯听写分歧留待核实或记 `--action decide`。测量不会登记为试听，不能据此排除问题或批准交付。完整原声可用 `vqa frames cut.mp4 --audio --no-stills --out dialogue/extra/sound` 取出。只有真听过才能另记 `--heard`。
+
+先读 `brief.txt`，再看详细报告中的听写全文与每句音量。分轨相加后与成片按 16 千赫单声道比较，全片或半秒内残差功率超过成片的百分之一时会提示，噪声门限分别为 −70、−60 dBFS。音量、母带处理和延时都会影响结果。若不匹配，先核分轨和版本。至少三句可测时，某句人声比中位值低 8 分贝及以上会单列。
+
+分轨匹配且成片听写与文字有差异时，程序自动再听写人声分轨。原声能识别而混音认不出，先查混音。两轨都缺词且对应人声段连续至少 200 毫秒不高于 −60 dBFS，可建议复查原录音。单靠听写不能认定念错。普通话单字提示采用 [Unicode 16 部分读音资料](../vqa/mandarin.txt)，常用读音相同和声调不同的候选都保留，排在后面。
+
+完整画面审片时，字幕进出场的两个时间点都要与画面下方位置和形状相符、明暗方向相反的变化配对，才会单列到 `detector.caption_steps`。这只是筛查线索。核对画面文字或同一时刻的其他动作仍需看图。

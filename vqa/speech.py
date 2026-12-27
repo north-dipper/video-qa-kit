@@ -6,7 +6,7 @@ import re
 
 import numpy as np
 
-from . import alignment
+from . import alignment, narration
 from .alignment import RATE, tokens
 from .media import fingerprint
 
@@ -17,11 +17,58 @@ LABELS = {
     "subtitle_sync": ("字幕与人声时间", "subtitle timing vs speech"),
     "speech_text": ("人声与文字", "speech vs text"),
     "voice_masking": ("分轨人声与背景电平", "voice and background stem levels"),
+    "voice_low": ("分句人声音量", "relative voice level by line"),
+    "stem_mismatch": ("分轨与成片的一致性", "stem sum vs export"),
 }
-SOUND = {"subtitle_sync", "speech_text", "voice_masking"}
+SOUND = {"subtitle_sync", "speech_text", "voice_masking", "voice_low", "stem_mismatch"}
 MISSING = "speech_dependency"
 CLOCK = r"(\d{2,}):([0-5]\d):([0-5]\d)[,.](\d{3})"
 INTERVAL = re.compile(CLOCK + r"\s*-->\s*" + CLOCK)
+
+
+def can_request_fix(item, info):
+    """An ASR substitution by itself does not establish a reading error."""
+    kind = item["type"]
+    if kind not in info["checked"]:
+        return False
+    if kind == "speech_text":
+        return bool(item.get("quiet_gap") and item.get("stem_omission"))
+    if kind == "subtitle_sync":
+        return bool(item.get("offsets"))
+    if kind in ("voice_masking", "voice_low"):
+        return bool((info.get("stem_check") or {}).get("consistent"))
+    return True
+
+
+def validate_decision(items, action, info):
+    """One explicit change may address several timings or overlapping mix measurements."""
+    types = {i["type"] for i in items}
+    mix = [r for r in items if r["type"] in ("voice_low", "voice_masking")]
+    if len(items) > 1:
+        if types <= {"subtitle_sync", "subtitle_speed"}:
+            if "subtitle_speed" in types and len({r["cue"] for r in items}) != 1:
+                raise ValueError("Group a reading-speed change only with timing for the same cue")
+        elif mix and types <= {"voice_low", "voice_masking", "speech_text"}:
+            end = -1
+            for start, stop in sorted(r["segment"] for r in items):
+                if end >= 0 and start > end:
+                    raise ValueError("Group only overlapping mix measurements")
+                end = max(end, stop)
+        elif (types == {"speech_text", "subtitle_script"} and len(items) == 2
+              and all(items[0].get(k) == items[1].get(k) for k in ("expected", "actual"))
+              and max(i["segment"][0] for i in items) < min(i["segment"][1] for i in items)):
+            pass  # The same divergence from the script is present in both text sources.
+        else:
+            raise ValueError("Record unrelated detector events separately")
+    if action != "fix":
+        return
+    for row in items:
+        if can_request_fix(row, info):
+            continue
+        # A recovered line supports a mix adjustment, never a script rewrite.
+        if mix and row.get("stem_match") and row.get("actual") == "∅":
+            continue
+        raise ValueError("Insufficient measurement for a fix. Use --action decide or review the recording")
 
 
 def timestamp(h, m, s, ms):
@@ -103,7 +150,7 @@ def level_alerts(voice, bed):
     return alerts
 
 
-def inspect(t, cues, script, words, x, stems, cps):
+def inspect(t, cues, script, words, x, stems, cps, *, voice_words=None, levels=(), stem_check=None, language="zh"):
     from .probe import finding
     items = []
 
@@ -113,7 +160,15 @@ def inspect(t, cues, script, words, x, stems, cps):
         if a >= b:
             # Keep out-of-range captions visible at the nearest playable edge.
             a, b = (float(t.times[-1]), t.end) if a >= t.end else (lo, t.stop(0))
-        ns = t.overlapping(a, b)
+        # Caption rendering follows presentation timestamps, not the previous
+        # frame whose duration happens to overlap the cue.
+        ns = t.overlapping(a, b) if kind in SOUND else t.window(a, b).tolist()
+        if not ns:
+            ns = t.overlapping(a, b)
+            if ns:
+                # A cue shorter than one presentation can be invisible.
+                info.setdefault("cue_time", [a, b])
+                a = float(t.times[ns[0]])
         if ns:
             items.append(finding(kind, a, b, ns, zh, reason_zh=zh, reason_en=en, **info))
 
@@ -140,31 +195,81 @@ def inspect(t, cues, script, words, x, stems, cps):
                 expected=left, actual=right)
     if words is not None and expected:
         heard = [w["text"] for w in words]
+        dry = [w["text"] for w in voice_words or []]
+        dry_map = alignment.mapping(expected, dry)
+        dry_omissions = {(i,j): u for i,j,u,v in compare_text(expected, dry) if u == v}
         for i, j, u, v in compare_text(expected, heard):
-            if u == v and owners and expected == caption_tokens:
+            if u == v and (not u or u == len(words)) and owners and expected == caption_tokens:
                 a, b = cue_range(owners, i, j)
             else:
                 a, b = cue_range(words, u, v) if words else (0., t.end)
             left, right = snippet(expected[i:j]), snippet(heard[u:v])
             origin = ("原稿", "Script") if script else ("字幕", "Subtitles")
-            add("speech_text", a, b, f"{origin[0]}「{left if i<j else '无对应文字'}」，识别「{right if u<v else '未识别到'}」。请试听，识别也可能出错。",
-                f"{origin[1]} “{left if i<j else 'no match'}”, recognized “{right if u<v else 'no match'}”. Listen to verify the transcript.",
-                expected=left, actual=right)
+            extra = {}
+            zh, en = "请试听，识别也可能出错。", "Listen to verify the transcript."
+            if dry and i < j and all(k in dry_map for k in range(i, j)):
+                first, last = voice_words[dry_map[i]], voice_words[dry_map[j-1]]
+                if first["start"] < b+.3 and last["end"] > a-.3:
+                    extra["stem_match"] = True
+                    zh, en = "人声分轨听写与预期相符，先核对混音。", "Voice stem matches the expected text. Check the mix."
+                    if u == v:
+                        a, b = first["start"], last["end"]
+            missing = dry_omissions.get((i,j))
+            if u == v and 0 < u < len(words) and missing is not None and 0 < missing < len(dry):
+                extra["stem_omission"] = True
+                gap = narration.quiet_gap(stems[0], max(a, voice_words[missing-1]["end"]),
+                                          min(b, voice_words[missing]["start"]))
+                if gap:
+                    extra["quiet_gap"] = gap
+                    zh = f"分轨听写也缺这段，{gap[0]:g} 至 {gap[1]:g} 秒人声低于或等于 −60 dBFS。核对是否漏词。"
+                    en = f"Also missing in the voice transcript. Voice at or below −60 dBFS from {gap[0]:g} to {gap[1]:g} s. Check for an omission."
+            sound = narration.pronunciation(left, right) if language == "zh" else None
+            if sound:
+                extra["pronunciation"] = sound
+                if sound == "same":
+                    zh = "普通话常用读音相同，听写无法区分用字。"
+                    en = "Same common Mandarin pronunciation. Speech alone cannot resolve spelling."
+                    if extra.get("stem_match"):
+                        zh += "人声分轨听写与预期一致，可忽略这条听写差异。"
+                        en += " Voice transcript agrees with the expected text. Likely transcription noise."
+                else:
+                    zh, en = "普通话声调不同，保留待听。", "Different Mandarin tones. Check by ear."
+            add("speech_text", a, b, f"{origin[0]}「{left if i<j else '无对应文字'}」，成片听写「{right if u<v else '未识别到'}」。{zh}",
+                f"{origin[1]} “{left if i<j else 'no match'}”, recognized “{right if u<v else 'no match'}”. {en}",
+                expected=left, actual=right, **extra)
         if cues:
             aligned = alignment.align([c["text"] for c in cues], words, x)
+            fallback = alignment.align([c["text"] for c in cues], voice_words, stems[0]) if dry else []
             for idx, (line, cue) in enumerate(zip(aligned, cues), 1):
                 a, b = cue["start"], cue["end"]
+                use_voice = bool(fallback and fallback[idx-1]["start"] is not None
+                                 and fallback[idx-1]["matched"] > line["matched"])
+                if use_voice:
+                    line = fallback[idx-1]
                 if line["start"] is None:
                     add("subtitle_sync", a, b, f"第 {idx} 条字幕没有可靠的人声定位，请试听。",
                         f"No reliable speech match for cue {idx}. Listen to verify.", cue=idx)
                     continue
                 d1, d2 = [round(cue[k]-line[k], 3) for k in ("start","end")]
                 if max(abs(d1), abs(d2)) > .3:
+                    target = "人声分轨" if use_voice else "人声"
+                    ref = "voice stem" if use_voice else "speech"
                     add("subtitle_sync", min(a,line["start"]), max(b,line["end"]),
-                        f"第 {idx} 条字幕起止相对人声偏移 {d1:+g}、{d2:+g} 秒，正数为晚。",
-                        f"Cue {idx} start/end offsets from speech {d1:+g}, {d2:+g} s. Positive means late.",
-                        cue=idx, offsets=[d1,d2], speech_time=[line["start"],line["end"]])
+                        f"第 {idx} 条字幕起止相对{target}偏移 {d1:+g}、{d2:+g} 秒，正数为晚。",
+                        f"Cue {idx} start/end offsets from {ref} {d1:+g}, {d2:+g} s. Positive means late.",
+                        cue=idx, offsets=[d1,d2], speech_time=[line["start"],line["end"]],
+                        timing_source="stem" if use_voice else "mix")
     if stems:
+        if stem_check and not stem_check["consistent"]:
+            a, b = stem_check.get("first_mismatch") or (0., t.end)
+            add("stem_mismatch", a, b, "分轨相加与成片有差异，先核对版本、起点和母带处理。",
+                "Stem sum differs from the export. Check version, alignment and mastering.")
+        for level in levels:
+            if level.get("below_median_db", 0) >= 8:
+                i, drop = level["line"], level["below_median_db"]
+                add("voice_low", *level["segment"], f"第 {i} 句人声比各句中位值低 {drop:g} 分贝。",
+                    f"Voice in line {i} is {drop:g} dB below the median line level.",
+                    below_median_db=drop, line=i)
         for a, b, delta in level_alerts(*stems):
             add("voice_masking", a, b, f"背景分轨最高比人声高 {delta:g} 分贝，可能盖住说话声，请试听。",
                 f"Background reaches {delta:g} dB above voice. Check intelligibility.", excess_db=delta)
@@ -222,13 +327,33 @@ def scan(ff, video, t, args, *, side=None, model=None):
             gaps.append("speech_text")
     elif model_dir:
         gaps.append("speech_text")
-    stems = None
+    stems = voice_words = stem_check = None
+    levels, level_basis = [], None
     if tracks:
         stems = [alignment.samples(ff, p) for p in tracks]
         if not t.has_audio or any(abs(len(s)/RATE-t.end) > .1 for s in stems):
             raise ValueError("Provide aligned voice and background stems matching the video duration")
-        checked.append("voice_masking")
-    items = inspect(t, cues, lines, words, x, stems, cps)
+        if x is None:
+            x = alignment.samples(ff, video)
+        stem_check = narration.sum_check(x, *stems)
+        checked.extend(["voice_masking", "stem_mismatch"])
+        basis = lines or [c["text"] for c in cues]
+        expected = tokens(" ".join(basis))
+        if (stem_check["consistent"] and words is not None and expected
+                and [w["text"] for w in words] != expected):
+            voice_words = alignment.recognize(model, stems[0], language)
+        spans = cues
+        level_basis = "cues"
+        if basis and (voice_words or words):
+            spans = alignment.align(basis, voice_words or words, stems[0] if voice_words else x)
+            level_basis = "script" if lines else "cues"
+            if not lines:
+                spans = [row if row["start"] is not None else c for row,c in zip(spans, cues)]
+        levels = narration.levels_for_lines(spans, *stems)
+        if any("below_median_db" in r for r in levels):
+            checked.append("voice_low")
+    items = inspect(t, cues, lines, words, x, stems, cps, voice_words=voice_words, levels=levels,
+                    stem_check=stem_check, language=language)
     for name, digest in hashes.items():
         if fingerprint(paths[name]) != digest:
             raise ValueError(f"{name} changed during the scan")
@@ -236,7 +361,8 @@ def scan(ff, video, t, args, *, side=None, model=None):
                 unchecked=[k for k in LABELS if k not in checked] + ([MISSING] if MISSING in gaps else []),
                 gaps=gaps, cues=cues,
                 pcm_sha256=sha256(x).hexdigest() if x is not None else None,
-                words=words, model=model_dir.name if model_dir else None)
+                words=words, model=model_dir.name if model_dir else None,
+                voice_words=voice_words, levels=levels, level_basis=level_basis, stem_check=stem_check)
     return items, info
 
 
@@ -285,6 +411,7 @@ def timing_verdict(issue, old, new):
         return None
     if (not a["pcm_sha256"] or a["pcm_sha256"] != b["pcm_sha256"] or not a["words"]
             or a["words"] != b["words"] or a["max_cps"] != b["max_cps"]
+            or old.prior_inputs.get("script") != a["inputs"].get("script")
             or a["inputs"].get("script") != b["inputs"].get("script")
             or [r["text"] for r in a["cues"]] != [r["text"] for r in b["cues"]]
             or old.t.count != new.t.count or abs(old.t.end-new.t.end) > 1e-5
@@ -294,6 +421,11 @@ def timing_verdict(issue, old, new):
     if len(matches) != 1 or (issue["type"] == "subtitle_sync" and "offsets" not in matches[0]):
         return None
     index = matches[0]["cue"]
+    if matches[0].get("timing_source") == "stem":
+        if (not a.get("voice_words") or a["voice_words"] != b.get("voice_words") or
+                any(not a["inputs"].get(k) or a["inputs"][k] != b["inputs"].get(k)
+                    or old.prior_inputs.get(k) != a["inputs"][k] for k in ("voice", "background"))):
+            return None
     if any(r.get("cue") == index and r["type"] == "subtitle_bounds" for r in new.findings):
         return None
     if any(r.get("cue") == index and r["type"] == issue["type"] for r in new.findings):
@@ -306,6 +438,9 @@ def describe_changes(data, en, short=False):
     if not comparison:
         return ["Subtitle and narration changes not checked." if en else "未查字幕与旁白变化。"]
     lines = []
+    if comparison.get("subtitles") is not None:
+        lines.append("Timing verdicts concern the supplied SRT only. Burned-in text was not verified." if en
+                     else "字幕时间结论仅针对所给的外挂字幕，未核实画面上的字。")
     if MISSING in comparison["new"]["gaps"]:
         lines.append("Speech dependency missing. Install video-qa-kit[speech]." if en else
                      "未装语音识别依赖，未做听写。")
