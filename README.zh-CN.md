@@ -55,6 +55,8 @@ vqa review cut.mp4 --subtitles captions.srt --script script.txt --mode speech --
 
 只查字幕和声音时，`--mode speech` 不安排看图。打开 `scan/brief.txt` 听结论。给了分轨后，详细报告会列出每句人声与背景的音量差。审片助手能用 `record --measured` 登记有测量依据的修改意见，报告注明是否试听。画面上的硬字幕要另查。
 
+改好后可直接用 [`diff --mode speech`](docs/speech.md#两版对照登记) 对照上一份问题单。在同一份报告中确认已修复的字幕时间、登记新发现的漏词，保留还不能判断的部分。
+
 ## 从这里开始
 
 日常使用可在独立 Python 环境中运行 `python -m pip install "video-qa-kit[ffmpeg]"`。0.3.0 已修复 FFmpeg 6 检查整体移位的 AAC 音轨时，可能把片尾填充误报成改动的问题。

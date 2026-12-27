@@ -304,6 +304,8 @@ def compose(p, raw):
         if s["outcome"] == "pending" or s.get("unviewed_ranges") or s["unviewed_neighbors"]:
             unchecked.append(s["id"])
     blockers = list(p.probe.get("speech", {}).get("gaps", []))
+    if "timing_conflict" in blockers and "source" in review.heard and "audio_visual_events" in review.checked:
+        blockers.remove("timing_conflict")
     if speech_only:
         blockers.append("picture excluded from speech review")
     usage = budget.usage(p, config, raw or {}) if config else None
@@ -499,20 +501,21 @@ def record(args):
         data[field] = list(dict.fromkeys(labels(data, field) + getattr(args, field)))
     single = any((args.probe, args.target, args.type, args.frames, args.subject, args.segment,
                   args.action, args.confidence, args.status))
-    if args.measured:
-        if (is_diff or not args.probe or args.action not in ("fix", "decide") or not args.reason
+    if is_diff:
+        if single or args.approve or args.checked:
+            raise ValueError("For a diff use --issue, --verdict and --reason with --measured or --evidence")
+        revision.record(root, data, args)
+    elif args.measured:
+        if (not args.probe or args.action not in ("fix", "decide") or not args.reason
+                or (args.status and (args.action, args.status) != ("decide", "unconfirmed"))
                 or any((args.approve, args.issue, args.verdict, args.target, args.type, args.subject,
-                        args.frames, args.segment, args.status, args.confidence, args.evidence,
+                        args.frames, args.segment, args.confidence, args.evidence,
                         args.seen, args.heard, args.checked))):
             raise ValueError("Use --measured --probe probe:N --action fix|decide --reason TEXT "
                              "without playback receipts, evidence paths, overrides or approval")
         data.setdefault("measurements", []).append(dict(targets=args.probe, action=args.action,
                                                         reason=args.reason, probe_sha256=p.probe_hash))
         compose(p, data)
-    elif is_diff:
-        if single or args.approve or args.checked:
-            raise ValueError("For a diff use --issue, --verdict, --reason and --evidence, or --unchecked for gaps")
-        revision.record(root, data, args)
     else:
         if args.issue or args.verdict:
             raise ValueError("--issue and --verdict require a diff workspace")

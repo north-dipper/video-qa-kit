@@ -150,7 +150,8 @@ def level_alerts(voice, bed):
     return alerts
 
 
-def inspect(t, cues, script, words, x, stems, cps, *, voice_words=None, levels=(), stem_check=None, language="zh"):
+def inspect(t, cues, script, words, x, stems, cps, *, voice_words=None, levels=(), stem_check=None,
+            language="zh", timings=None):
     from .probe import finding
     items = []
 
@@ -239,18 +240,27 @@ def inspect(t, cues, script, words, x, stems, cps, *, voice_words=None, levels=(
                 expected=left, actual=right, **extra)
         if cues:
             aligned = alignment.align([c["text"] for c in cues], words, x)
-            fallback = alignment.align([c["text"] for c in cues], voice_words, stems[0]) if dry else []
+            isolated = alignment.align([c["text"] for c in cues], voice_words, stems[0]) if dry else []
             for idx, (line, cue) in enumerate(zip(aligned, cues), 1):
                 a, b = cue["start"], cue["end"]
-                use_voice = bool(fallback and fallback[idx-1]["start"] is not None
-                                 and fallback[idx-1]["matched"] > line["matched"])
+                use_voice = bool(isolated and isolated[idx-1]["start"] is not None)
+                mix_time = [line["start"], line["end"]] if line["start"] is not None else None
                 if use_voice:
-                    line = fallback[idx-1]
+                    line = isolated[idx-1]
                 if line["start"] is None:
                     add("subtitle_sync", a, b, f"第 {idx} 条字幕没有可靠的人声定位，请试听。",
                         f"No reliable speech match for cue {idx}. Listen to verify.", cue=idx)
                     continue
                 d1, d2 = [round(cue[k]-line[k], 3) for k in ("start","end")]
+                ref_time = [line["start"],line["end"]]
+                conflict = bool(use_voice and mix_time and
+                                max(abs(a-b) for a,b in zip(mix_time,ref_time)) > .300001)
+                if timings is not None:
+                    timings.append(dict(cue=idx, source="stem" if use_voice else "mix",
+                                        mix=mix_time, voice=ref_time if use_voice else None,
+                                        offsets=[d1,d2], conflict=conflict))
+                if conflict:
+                    continue
                 if max(abs(d1), abs(d2)) > .3:
                     target = "人声分轨" if use_voice else "人声"
                     ref = "voice stem" if use_voice else "speech"
@@ -276,7 +286,7 @@ def inspect(t, cues, script, words, x, stems, cps, *, voice_words=None, levels=(
     return items
 
 
-def scan(ff, video, t, args, *, side=None, model=None):
+def scan(ff, video, t, args, *, side=None, model=None, pair=None):
     """Keep sidecars local. Return the inputs used for comparing revisions separately."""
     def arg(name):
         value = getattr(args, name, None)
@@ -311,13 +321,24 @@ def scan(ff, video, t, args, *, side=None, model=None):
         if lines:
             checked.append("subtitle_script")
     words = x = None
+    # Memory belongs to this one diff. No workspace scan or global ASR cache.
+    previous = pair if side == 1 and pair else {}
+    reused = {}
+
+    def transcribe(key, samples):
+        prior = previous.get(key)
+        if prior and np.array_equal(prior[0], samples):
+            return prior[1]
+        return alignment.recognize(model, samples, language)
     if model_dir and find_spec("faster_whisper") is None:
         gaps.append(MISSING)
     elif model_dir and t.has_audio:
         if model is None:
             model = alignment.load_model(model_dir)
         x = alignment.samples(ff, video)
-        words = alignment.recognize(model, x, language)
+        words = transcribe("mix", x)
+        if side == 0 and pair is not None:
+            pair["mix"] = (x, words)
         if words:
             if lines or cues:
                 checked.append("speech_text")
@@ -339,9 +360,21 @@ def scan(ff, video, t, args, *, side=None, model=None):
         checked.extend(["voice_masking", "stem_mismatch"])
         basis = lines or [c["text"] for c in cues]
         expected = tokens(" ".join(basis))
-        if (stem_check["consistent"] and words is not None and expected
-                and [w["text"] for w in words] != expected):
-            voice_words = alignment.recognize(model, stems[0], language)
+        if stem_check["consistent"] and words is not None and expected:
+            voice_words = transcribe("voice", stems[0])
+            if side == 0 and pair is not None:
+                pair.update(voice=(stems[0],voice_words), bed=stems[1])
+            if "voice" in previous:
+                voice_pair = (previous["voice"][0], stems[0])
+                voice_words, repeated = narration.reuse_phrases(previous["voice"][1], voice_words, [voice_pair])
+                if repeated:
+                    reused["voice"] = repeated
+                # Equal narration does not establish an unchanged mix. A new
+                # backing track could genuinely have obscured the words.
+                words, repeated = narration.reuse_phrases(previous["mix"][1], words, [
+                    voice_pair, (previous["bed"],stems[1]), (previous["mix"][0],x)])
+                if repeated:
+                    reused["mix"] = repeated
         spans = cues
         level_basis = "cues"
         if basis and (voice_words or words):
@@ -352,8 +385,11 @@ def scan(ff, video, t, args, *, side=None, model=None):
         levels = narration.levels_for_lines(spans, *stems)
         if any("below_median_db" in r for r in levels):
             checked.append("voice_low")
+    timings = []
     items = inspect(t, cues, lines, words, x, stems, cps, voice_words=voice_words, levels=levels,
-                    stem_check=stem_check, language=language)
+                    stem_check=stem_check, language=language, timings=timings)
+    if any(row["conflict"] for row in timings):
+        gaps.append("timing_conflict")
     for name, digest in hashes.items():
         if fingerprint(paths[name]) != digest:
             raise ValueError(f"{name} changed during the scan")
@@ -362,7 +398,8 @@ def scan(ff, video, t, args, *, side=None, model=None):
                 gaps=gaps, cues=cues,
                 pcm_sha256=sha256(x).hexdigest() if x is not None else None,
                 words=words, model=model_dir.name if model_dir else None,
-                voice_words=voice_words, levels=levels, level_basis=level_basis, stem_check=stem_check)
+                voice_words=voice_words, levels=levels, level_basis=level_basis, stem_check=stem_check,
+                timings=timings, reused=reused)
     return items, info
 
 
@@ -385,9 +422,9 @@ def compare_cuts(ff, args, old, new):
     model = None
     if path and (old.t.has_audio or new.t.has_audio) and find_spec("faster_whisper") is not None:
         model = alignment.load_model(path)
-    details = []
+    details, pair = [], {}
     for i, cut in enumerate([old, new]):
-        items, info = scan(ff, cut.path, cut.t, args, side=i, model=model)
+        items, info = scan(ff, cut.path, cut.t, args, side=i, model=model, pair=pair)
         if not info:
             return None
         cut.findings.extend(items)
@@ -421,10 +458,12 @@ def timing_verdict(issue, old, new):
     if len(matches) != 1 or (issue["type"] == "subtitle_sync" and "offsets" not in matches[0]):
         return None
     index = matches[0]["cue"]
-    if matches[0].get("timing_source") == "stem":
-        if (not a.get("voice_words") or a["voice_words"] != b.get("voice_words") or
-                any(not a["inputs"].get(k) or a["inputs"][k] != b["inputs"].get(k)
-                    or old.prior_inputs.get(k) != a["inputs"][k] for k in ("voice", "background"))):
+    if any(row["cue"] == index and row["conflict"] for row in b.get("timings", [])):
+        return None
+    if "voice" in old.prior_inputs or matches[0].get("timing_source") == "stem":
+        if (not a.get("voice_words") or a["voice_words"] != b.get("voice_words")
+                or any(not a["inputs"].get(k) or a["inputs"][k] != b["inputs"].get(k)
+                       or old.prior_inputs.get(k) != a["inputs"][k] for k in ("voice", "background"))):
             return None
     if any(r.get("cue") == index and r["type"] == "subtitle_bounds" for r in new.findings):
         return None
@@ -444,6 +483,10 @@ def describe_changes(data, en, short=False):
     if MISSING in comparison["new"]["gaps"]:
         lines.append("Speech dependency missing. Install video-qa-kit[speech]." if en else
                      "未装语音识别依赖，未做听写。")
+    if comparison["new"].get("reused"):
+        lines.append("Unchanged speech spans use the prior transcript. Raw differences are in diff.json."
+                     if en else "音频采样相同的片段沿用上版听写，原始差异保留在对照数据里。")
+    lines.extend(narration.timing_notes(comparison["new"], en))
     for key, label in (("subtitles", "Subtitle" if en else "字幕"),
                        ("narration", "Recognized narration" if en else "旁白识别结果")):
         changes = comparison[key]
@@ -451,13 +494,23 @@ def describe_changes(data, en, short=False):
             lines.append(f"{label} changes not checked." if en else f"未核对{label}。")
             continue
         lines.append(f"{label} changes found: {len(changes)}." if en else f"{label}有 {len(changes)} 处变化。")
-        for change in changes[:3] if short else changes:
+        if short and changes and all(change["kind"] == "timing" for change in changes):
+            offsets = {round(change["new"][0][k] - change["old"][0][k], 4)
+                       for change in changes for k in ("start", "end")}
+            if len(offsets) == 1:
+                shift = offsets.pop()
+                what = "later" if shift > 0 else "earlier"
+                direction = "推后" if shift > 0 else "提前"
+                lines.append(f"All {len(changes)} changes move both boundaries {abs(shift):g} s {what}."
+                             if en else f"这 {len(changes)} 处的起止时间都{direction}了 {abs(shift):g} 秒。")
+                continue
+        for change in changes:
             descriptions = []
             for rows in (change["old"], change["new"]):
                 if not rows:
                     descriptions.append("none" if en else "无")
                     continue
-                text = " ".join(r["text"] for r in rows)
+                text = narration.transcript(rows) if key == "narration" else " ".join(r["text"] for r in rows)
                 a, b = rows[0]["start"], rows[-1]["end"]
                 descriptions.append(f"{a:g}–{b:g} s “{text[:80]}”" if en else
                                     f"{a:g} 至 {b:g} 秒「{text[:80]}」")

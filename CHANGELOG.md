@@ -2,6 +2,9 @@
 
 ## 0.4.0
 
+- Use `diff --mode speech` to recheck captions and narration without pictures. Confirm measured timing repairs and record new findings in the comparison itself. Matching voice stems take precedence for timing, conflicting clocks are reported separately, and unchanged audio can retain earlier transcription across a revision.
+- Supply a delivery target with `review --target-lufs` to see the loudness difference and projected true peak.
+
 - Use `review --mode speech` for a zero-image audio and caption review. Log measured changes separately from listening with `record --measured`. Preserve individual timing evidence when several cues share one edit.
 - Compare the stem sum with the export, show levels by line and recheck the voice stem on transcript mismatches. Include normalized transcripts, coverage and Mandarin pronunciation hints.
 - Anchor caption evidence to presentation timestamps. Set aside likely paired subtitle transitions while retaining their frame numbers. Ignore unrelated folders without a frame index under `extra/`.

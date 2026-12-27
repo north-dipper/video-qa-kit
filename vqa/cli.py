@@ -45,6 +45,13 @@ def positive_int(value):
     return int(value)
 
 
+def loudness(value):
+    value = float(value)
+    if not -70 < value <= 0:
+        raise argparse.ArgumentTypeError("expected a target above -70 and at most 0 LUFS")
+    return value
+
+
 def parser():
     app = argparse.ArgumentParser(prog="vqa", description="Review a local video without uploading it.")
     app.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -74,7 +81,7 @@ def parser():
             target = cmd.add_mutually_exclusive_group()
             target.add_argument("--probe", nargs="+", help="One event such as probe:1, or related IDs with --measured")
             cmd.add_argument("--target", nargs="+", help="Related suspect:s1 or spot:1 IDs, optionally with --probe")
-            target.add_argument("--issue", help="Diff row ID, e.g. issue:1 or new:1")
+            target.add_argument("--issue", nargs="+", help="Diff row ID, e.g. issue:1 or new:1. Multiple IDs with --measured")
             cmd.add_argument("--verdict", choices=("fixed", "present", "unconfirmed", "dismissed"),
                              help="Reviewer verdict for --issue in a diff workspace")
             cmd.add_argument("--type", choices=issues.TYPES, help="Type of a new finding")
@@ -89,15 +96,15 @@ def parser():
             cmd.add_argument("--reason", help="Reviewer observation or counterevidence")
             cmd.add_argument("--evidence", nargs="+", help="Registered files already seen or heard")
             cmd.add_argument("--measured", action="store_true",
-                             help="Cite an existing speech or caption --probe without claiming playback")
+                             help="Cite a measured speech or caption --probe or diff --issue without claiming playback")
             continue
         if name in ("demo", "probe", "review", "report", "diff"):
             cmd.add_argument("--lang", choices=("zh", "en"), default=None if name == "report" else "zh",
                              help="Report language (default: zh). Reviewer notes stay as written.")
         if name in ("review", "diff"):
-            cmd.add_argument("--mode", choices=[m for m in budget.MODES if name == "review" or m != "speech"],
+            cmd.add_argument("--mode", choices=list(budget.MODES),
                              default="standard", help="Image allowance: local 0, quick 8, standard 20, deep 40, pro 40 + 8"
-                             + (", speech 0 (captions and audio only, allows records)" if name == "review" else ""))
+                             + ", speech 0 (captions and audio only, allows records)")
             cmd.add_argument("--max-images", type=positive_int, help="Lower the image allowance, including peer")
         if name in ("review", "probe", "diff"):
             pair = name == "diff"
@@ -154,6 +161,8 @@ def parser():
             cmd.add_argument("--reference", "--reference-audio", type=Path,
                              help="Aligned reference mix for measuring audio delay")
             if name == "review":
+                cmd.add_argument("--target-lufs", type=loudness,
+                                 help="Compare integrated loudness with a supplied delivery target, e.g. -16")
                 cmd.add_argument("--previous", type=Path,
                                  help="Skip a duplicate scan if this earlier workspace has the same video bytes")
                 cmd.add_argument("--budget", type=positive_int,

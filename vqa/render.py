@@ -118,6 +118,9 @@ def coverage_lead(data):
 
 def summary(data):
     title, lead = decision_summary(data)
+    if any(i.get("measurement_group") for i in data["findings"]):
+        lead = ("See the measurements and reviewer decisions below." if data.get("lang") == "en"
+                else "各项测量与复核意见见下方时间线。")
     prefix = coverage_lead(data)
     if prefix:
         title = prefix + (". " if data.get("lang") == "en" else "。") + title
@@ -132,6 +135,10 @@ def decision_summary(data):
         for i, row in enumerate(data["findings"]):
             decisions.setdefault(row.get("measurement_group", i), row)
         data = dict(data, findings=list(decisions.values()))
+    if not data["findings"] and "timing_conflict" in data.get("approval_blockers", []):
+        if data.get("lang") == "en":
+            return "Timing needs verification", "The voice and mix estimates disagree."
+        return "时间来源待核", "人声分轨和成片的定位有出入。"
     if not data["findings"] and data.get("usage", {}).get("mode") == "speech":
         if data.get("lang") == "en":
             return "Audio and caption scan complete", "No open alerts in the checks performed."
@@ -159,9 +166,24 @@ def decision_summary(data):
     return "还需复核", "请核对未查的部分和疑点去向。审片人还没有确认交付。"
 
 
+def loudness_note(info, en):
+    target, actual = info.get("target_lufs"), info.get("loudness_lufs")
+    if target is None:
+        return []
+    if actual is None or actual <= -70 or info.get("true_peak_dbtp") is None:
+        return ["Loudness target not evaluated." if en else "未能对照目标响度。"]
+    delta = round(target - actual, 1)
+    peak = round(info["true_peak_dbtp"] + delta, 1)
+    if en:
+        note = f"Target {target:g} LUFS. Estimated gain {delta:+g} dB, projected true peak {peak:g} dBTP."
+        return [note + (" A gain-only change risks clipping." if peak >= 0 else "")]
+    note = f"按指定的 {target:g} LUFS 目标，增益差为 {delta:+g} 分贝，直接调整后预计真峰值 {peak:g} dBTP。"
+    return [note + ("直接加音量有削波风险。" if peak >= 0 else "")]
+
+
 def coverage(data):
     if data.get("lang") == "en":
-        return english.coverage(data)
+        return english.coverage(data) + loudness_note(data.get("audio", {}), True)
     c, v = data["coverage"], data["video"]
     lines = []
     if "usage" in data:
@@ -204,6 +226,7 @@ def coverage(data):
             lines.append(f"综合响度 {info['loudness_lufs']} LUFS，真峰值 {info['true_peak_dbtp']} dBTP。")
         if info.get("offset_ms") is not None:
             lines.append(f"相对参考音轨偏移 {info['offset_ms']:g} 毫秒，正值表示声音较晚。")
+        lines.extend(loudness_note(info, False))
     return lines
 
 
@@ -215,14 +238,22 @@ def target_name(ident):
     return ident
 
 
+def check_name(k, en):
+    name = english.LABELS if en else TYPES
+    match = re.match(r"^([a-z_]+)\s*[:：]\s*(.*)", k)
+    if match and match[1] in name:
+        return name[match[1]] + (" — " if en else "，") + match[2]
+    return name.get(k, k if en else target_name(k))
+
+
 def checks(data, key):
     names = data[key]
     if not data["video"]["has_audio"]:
         names = [n for n in names if n not in (
             "audio_visual_events", "av_offset", "loudness", "true_peak", "silence", "clipping")]
     if data.get("lang") == "en":
-        return ", ".join(english.LABELS.get(k, k) for k in names) or "None"
-    items = [TYPES.get(k, target_name(k)) for k in names]
+        return ", ".join(check_name(k, True) for k in names) or "None"
+    items = [check_name(k, False) for k in names]
     sep = "。" if any(s.endswith(("。", "！", "？")) for s in items) else "、"
     return sep.join(s.rstrip("。") for s in items) or "无记录"
 
@@ -347,6 +378,7 @@ def speech_scope(data, en):
     s = data.get("speech")
     if not s:
         return
+    yield from narration.timing_notes(s, en)
     checks = set(s["checked"])
     kinds = {r["type"] for r in data["detector"]["candidates"]}
     names_zh = {"subtitle_bounds":"时间范围", "subtitle_speed":"阅读速度", "subtitle_script":"与定稿是否相符",
@@ -364,13 +396,18 @@ def speech_scope(data, en):
             else:
                 yield f"{label} comparison not checked."
             continue
-        alert = bool(kinds.intersection(done))
+        flagged = [k for k in done if k in kinds]
+        conflict = "subtitle_sync" in done and "timing_conflict" in s.get("gaps", [])
         if en:
             what = ", ".join(english.LABELS[k] for k in done)
-            yield f"{label} checked — {what}. " + ("Flagged in the scan." if alert else "No alerts.")
+            outcome = ("Flagged — " + ", ".join(english.LABELS[k] for k in flagged) + "." if flagged
+                       else "Timing needs verification." if conflict else "No alerts.")
+            yield f"{label} checked — {what}. " + outcome
         else:
             what = "、".join(names_zh[k] for k in done)
-            yield f"{zh}已查{what}，" + ("初查有提示。" if alert else "没有异常提示。")
+            outcome = ("初查提示涉及" + "、".join(TYPES[k] for k in flagged) + "。" if flagged
+                       else "时间来源待核。" if conflict else "没有异常提示。")
+            yield f"{zh}已查{what}，" + outcome
         incomplete = [k for k in names if k not in checks]
         if incomplete:
             yield ("Not checked — " + ", ".join(english.LABELS[k] for k in incomplete) + "." if en
@@ -446,7 +483,7 @@ def brief(data):
         missing = [k for k in missing if k != "visual_semantics"]
     for k in missing:
         if k in data.get("reviewer", {}).get("unchecked", []):
-            lines.append(clean(k))
+            lines.append(clean(check_name(k, en)))
             continue
         absent = checks(dict(data, unchecked=[k]), "unchecked")
         if absent not in ("无记录", "None"):
@@ -528,6 +565,7 @@ def render(data):
     levels = {f["id"]: luma(f, en) for f in data["detector"]["candidates"] if "mean_luma_range" in f}
     if not data["findings"]:
         para("No open findings." if en else "没有待处理的发现。")
+    comments = {}
     for i, item in enumerate(data["findings"], 1):
         a, b = item["segment"]
         time = f"{fmt(a)} 至 {fmt(b)} 秒"
@@ -556,7 +594,13 @@ def render(data):
             trace += " · " + item["addresses"][0]
         elif item["source"] == "program" and not en:
             trace += " · " + item["id"]
-        para(item["reason"])
+        group = item.get("measurement_group")
+        if group and group in comments:
+            para(f"See decision at {comments[group]}." if en else f"同一项修改意见见 {comments[group]}。")
+        else:
+            para(item["reason"])
+            if group:
+                comments[group] = item["addresses"][0]
         for target in item.get("addresses") or [item["id"]]:
             if target in levels:
                 para(levels[target])

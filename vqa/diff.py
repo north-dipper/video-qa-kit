@@ -13,12 +13,12 @@ from .records import unique_object
 
 
 class Cut:
-    def __init__(self, ff, path):
+    def __init__(self, ff, path, speech_only=False):
         self.path = path
         self.sha = fingerprint(path)
         self.pictures = probe.Pictures()
-        self.t = decode(ff, path, self.pictures.add)
-        self.findings, self.cuts = self.pictures.analyse(self.t)
+        self.t = decode(ff, path, None if speech_only else self.pictures.add)
+        self.findings, self.cuts = ([], []) if speech_only else self.pictures.analyse(self.t)
         self.audio_end = 0
 
     def info(self):
@@ -156,10 +156,15 @@ def describe_point(comp, i, old, new):
 
 def review(issues, comp, old, new):
     for issue in issues:
+        issue["points"] = []
+        if comp is None and issue["type"] not in SOUND and issue["type"] not in speech.LABELS:
+            issue.update(status="unconfirmed", verdict="未审画面，保留旧问题。")
+            continue
         issue["status"], issue["verdict"] = verdict(issue, old, new)
+        if comp is None:
+            continue
         windows = [comp.window(*r) for r in issue.get("intervals", [issue["segment"]])]
         windows = [w for w in windows if w is not None]
-        issue["points"] = []
         if not windows or issue["type"] in SOUND:
             continue
         peak = max((comp.peak(*w) for w in windows), key=lambda i: comp.scores[i])
@@ -195,7 +200,7 @@ def new_detections(old, new, comp):
         if windows and overlap(windows[-1], row["segment"]):
             continue
         item = dict(row, points=[], evidence=[])
-        if row["type"] not in SOUND:
+        if comp is not None and row["type"] not in SOUND:
             ns = row.get("neighbors", row["frames"])
             for n in sorted({ns[0], ns[-1]}):
                 i = int(comp.new.searchsorted(n))
@@ -341,20 +346,26 @@ def issue_audio(ff, old, new, items, sound, out):
 def run(ff, args, out):
     config = budget.for_args(args)
     masters = mixes.compare(ff, *args.mixes) if args.mixes else None
-    old = Cut(ff, args.video)
+    speech_only = config["mode"] == "speech"
+    old = Cut(ff, args.video, speech_only)
     issues, history = read_issues(args.issues, old)
-    new = Cut(ff, args.new)
-    comp = compare.differences(ff, args, old.t, new.t)
+    new = Cut(ff, args.new, speech_only)
+    comp = None if speech_only else compare.differences(ff, args, old.t, new.t)
+    start = max(float(old.t.times[0]), float(new.t.times[0]))
+    end = min(old.t.end, new.t.end)
+    if start >= end:
+        raise ValueError("No overlapping presentation times")
     scan_tracks(ff, old, new)
     speech_diff = speech.compare_cuts(ff, args, old, new)
     review(issues, comp, old, new)
     fresh = new_detections(old, new, comp)
     sound = soundtrack(ff, old, new, issues, fresh, out)
-    changes = video_changes(comp, old, new, issues)
+    changes = [] if speech_only else video_changes(comp, old, new, issues)
     issue_audio(ff, old, new, issues + fresh, sound, out)
     render_pairs(ff, old, new, issues + fresh + changes, out)
-    checked = ["visual_change"]
+    checked = []
     unchecked = ["semantic_repair", "audio_visual_events", "edit_retiming"]
+    (unchecked if speech_only else checked).append("visual_change")
     if sound["state"] in ("unchanged", "changed", "below_threshold", "review", "shifted"):
         checked.append("audio_change")
     else:
@@ -371,7 +382,8 @@ def run(ff, args, out):
     for key in ("subtitles", "narration"):
         (checked if speech_diff and speech_diff[key] is not None else unchecked).append(key + "_change")
     data = dict(speech=speech_diff, old=old.info(), new=new.info(), history=history, checked=checked, unchecked=unchecked,
-                alignment="nearest_pts", common_segment=[float(comp.times[0]), float(comp.end)],
+                alignment="audio_only" if speech_only else "nearest_pts",
+                common_segment=[start,end] if speech_only else [float(comp.times[0]), float(comp.end)],
                 block_threshold=compare.BLOCK_THRESHOLD, grid=[compare.WIDTH, compare.HEIGHT],
                 findings=issues, new_findings=fresh, changes=changes, audio=sound, mixes=masters,
                 viewing=config, same_timeline=(old.t.count == new.t.count and

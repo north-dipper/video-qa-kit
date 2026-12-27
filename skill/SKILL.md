@@ -28,7 +28,22 @@ vqa report out
 
 有外置字幕和定稿时，在 review 加 `--subtitles captions.srt --script script.txt`，不要加 `--previous`。只有字幕时也能查读速和时间范围。已安装 speech 并准备好本地模型目录时加 `--speech-model MODEL --speech-language zh`，英文旁白用 en。报告语言另用 `--lang`。成片识别独立于定稿和字幕。检查原稿、字幕、识别三者，特别留意字幕与口播一起错的情况。核听同音字、停顿和疑似漏词，不能照抄识别结果改稿。缺证据要报未查。硬字幕需另看画面。
 
-有同起点、同长度、保留实际混音音量的两条分轨时加 `--stems voice.wav background.wav`。音量接近只能提示风险。两版 diff 传 `--subtitles a.srt b.srt --script a.txt b.txt`，分轨按旧人声、旧背景、新人声、新背景排列。读新旧差异和漏查项，试听后再登记修复。报告可能包含原文和识别文字。
+有同起点、同长度、保留实际混音音量的两条分轨时加 `--stems voice.wav background.wav`。分轨与成片匹配时以人声分轨定位。时间来源不一致，先查原因，不凭混音改字幕。音量接近只能提示风险。有指定响度目标时才给 review 加 `--target-lufs`，例如 `--target-lufs -16`。报告可能包含原文和识别文字。
+
+零提示也能登记范围。实际核完报告后用 `vqa record out --source ai:MODEL --unchecked "未试听，未看画面"`，再运行 `vqa report out`。同音或近音疑点分别保留，或各用一条 `--measured --probe probe:N --action decide --reason "依据"`。不要把多个不同的字合并成一个测量判断。
+
+### 只复查字幕和声音
+
+直接从上版问题单进入 diff。一份对照里同时处理修复和新问题，不用另开 review 目录。以下假设旧版两个时间问题都已被程序判为 fixed，新版第一条有分轨证据支持漏词。编号和结论一律按本次报告替换。
+
+```sh
+vqa diff a.mp4 b.mp4 --mode speech --issues out --subtitles a.srt b.srt --script a.txt b.txt --speech-model MODEL --speech-language zh --stems a-voice.wav a-bed.wav b-voice.wav b-bed.wav --out changes
+vqa record changes --source ai:MODEL --measured --issue issue:1 issue:2 --verdict fixed --reason "两条字幕均已回到时间阈值内。"
+vqa record changes --measured --issue new:1 --verdict present --reason "两轨听写都缺词，同处人声分轨有静音，需核对源录音。"
+vqa report changes
+```
+
+先读变化目录里的 brief.txt 和 report.md，再逐项登记。同类时间问题可以一起确认。旧问题的 fixed 和 present 必须与自动测量相符。新问题只用 present 或 unconfirmed。测量不能排除问题。没有试听就不要填 heard，也不要用 unchecked 存已经确认的结论。只报未查范围时可用 `--unchecked`。下一次对照传 `--issues changes`，同一句音频采样未变时保留上版识别，变化区仍独立核实。
 
 ## 首轮
 

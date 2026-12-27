@@ -256,6 +256,8 @@ def scan(ff, video, reference=None, *, signals=False, options=None):
                 findings=items, cuts=cuts)
     if t.has_audio:
         stats = audio.inspect(ff, video, reference)
+        if getattr(options, "target_lufs", None) is not None:
+            stats["target_lufs"] = options.target_lufs
         data["audio"] = stats
         checked.extend(AUDIO)
         items.extend(sound_findings(t, stats))

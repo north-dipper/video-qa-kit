@@ -50,6 +50,8 @@ For speech timing or a missing spoken word, [set up the optional local recognize
 
 Read `scan/brief.txt` first. Speech mode queues zero images and leaves picture review open. With aligned voice and background stems, the detailed report shows relative levels by line. An assistant can use `record --measured` to cite measurements without claiming playback. Check burned-in captions separately.
 
+After editing, use [`diff --mode speech`](docs/speech.md#compare-revisions) to confirm corrected caption timing and record new speech problems in the same comparison.
+
 ## First run
 
 For a reusable install, run `python -m pip install "video-qa-kit[ffmpeg]"` in a virtual environment. Version 0.3.0 fixes a false alert near the end of shifted AAC tracks under FFmpeg 6.

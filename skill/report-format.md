@@ -52,7 +52,7 @@ vqa record out --target suspect:s2 --action dismiss --reason "杯子被前景遮
 vqa record out --probe probe:1 --action dismiss --reason "制作说明指定一帧快门闪光，前后动作连续。" --evidence second/event-001-001.png
 ```
 
-默认状态为 present，证据有限时用 `--status unconfirmed --action decide`。可选 `--confidence low`、`medium` 或 `high`。对照目录使用单独的 `--issue` 和 `--verdict`，步骤见 [SKILL.md](SKILL.md)。
+看图或试听后默认状态为 present，证据有限时用 `--status unconfirmed --action decide`。可选 `--confidence low`、`medium` 或 `high`。单片测量用 `--measured --action decide` 已经表示待定，不填 confidence。不同同音字疑点逐条登记。对照目录使用 `--issue` 和 `--verdict`，可用 `--measured` 确认测量结果。具体步骤见 [SKILL.md](SKILL.md)。
 
 程序候选用 `--probe`，手写疑点和局部变化用 `--target`。对照时不能试听，可用 `vqa record changes --source ai:MODEL --unchecked "没有试听条件，待核实静音是否有意。"`。这条记录只说明检查范围，不能代替试听或关闭问题。
 

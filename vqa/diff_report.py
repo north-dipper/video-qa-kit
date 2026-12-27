@@ -10,6 +10,7 @@ from .probe import LABELS as ZH, luma
 from .render import sentence
 
 VERDICTS = {
+    "未审画面，保留旧问题。": "Picture not reviewed. Prior issue kept open.",
     "同一条字幕仍超过检测阈值。": "The same cue still exceeds the measured limit.",
     "原声与字幕文字一致，同一条字幕已回到检测阈值内。": "The same cue is now within limits with unchanged narration and caption text.",
     "请核对字幕、原稿或人声证据，未自动判定修复。": "Check the subtitles, script or speech. Repair not verified automatically.",
@@ -43,8 +44,12 @@ def english_markdown(data):
             lines.append(f"![{alt}]({pt['file']})")
 
     common = data["common_segment"]
-    lines = ["# Revision check", f"Nearest playback times over {time(common)}. "
-             "Retiming and reordered shots are not tracked. Review movement and sync separately."]
+    lines = ["# Revision check"]
+    if speech_only(data):
+        lines.append("Picture not reviewed. Audio and caption comparison only.")
+    else:
+        lines.append(f"Nearest playback times over {time(common)}. "
+                     "Retiming and reordered shots are not tracked. Review movement and sync separately.")
     for label in ("old","new"):
         cut = data[label]
         lines.append(f"{label.capitalize()} cut {plain(cut['file'])} · {cut['sha256'][:8]} · {cut['frame_count']} frames · "
@@ -102,6 +107,8 @@ def english_markdown(data):
             when += " → " + time(row["new_segment"])
         outside = " Outside prior audio issues." if data["findings"] and row["outside_issues"] else ""
         lines.append(f"{when} · {row['reason']}{outside} [Old audio]({a}) · [New audio]({b})")
+    if speech_only(data):
+        return "\n\n".join(lines)+"\n"
     lines.append("## Picture changes")
     if not data["changes"]:
         lines.append("No further changes reached the threshold in the shared interval.")
@@ -185,6 +192,10 @@ def level_note(row, en, *, short=False):
             f"同一时段，旧版{old}，新版{new}。")
 
 
+def speech_only(data):
+    return data.get("viewing", {}).get("mode") == "speech"
+
+
 def decision(row, en):
     lines = []
     if levels := level_note(row, en):
@@ -194,8 +205,15 @@ def decision(row, en):
     if "automatic" in row:
         auto = row["automatic"]["status"]
         who = plain(row["source"])
-        lines.append(f"Reviewed by {who}. {plain(row['verdict'])}" if en else
-                     f"复核人 {who}。{plain(row['verdict'])}")
+        if row.get("basis") == "measurement":
+            group = row["measurement_group"]
+            note = plain(row["verdict"]) if row["id"] == group else (
+                f"See {group}." if en else f"理由见 {group}。")
+            lines.append(f"Measurement only, recorded by {who}. {note}" if en else
+                         f"{who} 依据测量登记。{note}")
+        else:
+            lines.append(f"Reviewed by {who}. {plain(row['verdict'])}" if en else
+                         f"复核人 {who}。{plain(row['verdict'])}")
         lines.append("Initial detector result — " + auto if en else "程序初判为" + STATUS[auto] + "。")
         for name in row["review_evidence"]:
             if name.startswith("extra/"):
@@ -254,7 +272,15 @@ def brief(data, handoff):
     if data["old"]["sha256"] == data["new"]["sha256"] and not data.get("speech"):
         lines.insert(0, "The two files are identical. Check the selected cuts." if en else
                      "两份文件内容完全相同，请核对是否选对版本。")
+    if speech_only(data):
+        lines[0] = ("Picture not reviewed. " if en else "画面没审。") + lines[0]
+    spoken = set()
     for row in sorted(old + fresh, key=lambda r: r["status"] in ("fixed", "dismissed")):
+        group = row.get("measurement_group")
+        if group:
+            if group in spoken:
+                continue
+            spoken.add(group)
         start, end = (f"{s:.4f}".rstrip("0").rstrip(".") for s in row["segment"])
         kind = row["type"]
         reviewed = "automatic" in row
@@ -266,12 +292,16 @@ def brief(data, handoff):
         if en:
             source = "Reviewer" if reviewed else ("Previously reported by a reviewer, automatic check"
                                                   if row.get("reported_by") else "Detector")
+            if group:
+                source = "Measurement only"
             name = LABELS.get(kind, kind.replace("_", " "))
             when = f"Samples starting at {start}" if "intervals" in row else f"{start} to {end}"
             line = f"{when} seconds. {name.capitalize()}. {source} — {status}. {note}"
         else:
             source = "审片人复核" if reviewed else ("审片人此前登记，本轮程序初判"
                                                  if row.get("reported_by") else "程序检测")
+            if group:
+                source = "依据测量复核"
             name = NAMES.get(kind, kind)
             when = f"从 {start} 秒起的离散取样" if "intervals" in row else f"{start} 至 {end} 秒"
             line = f"{when}，{name}。{source}，{STATUS[status]}。{note}"
@@ -418,6 +448,8 @@ def markdown(data):
         f"按播放时间就近比较 {span(data['common_segment'])}内的画面。未自动追踪重剪、变速或换序。"
         "亮度和局部差值以 0 到 255 为尺度。动作是否自然、声音是否合拍还需审片。", "",
     ]
+    if speech_only(data):
+        lines[-2] = "画面没审。本次只对照字幕和声音。"
     for label, cut in (("旧版", old), ("新版", new)):
         start, end = data["common_segment"]
         if cut["start_s"] < start - 1e-6:
@@ -442,6 +474,8 @@ def markdown(data):
         lines.extend(images(item, data["grid"]))
 
     lines.extend(sound_lines(sound, data["mixes"], issues))
+    if speech_only(data):
+        return "\n".join(lines) + "\n"
 
     if issues:
         lines.extend(["## 原画面问题单以外的变化", "", "仅表示超出已标时间，未判定为新错误。", ""])

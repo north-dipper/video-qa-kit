@@ -2,9 +2,9 @@
 import re
 import shutil
 
-from . import budget, diff_report, english, probe
+from . import budget, diff_report, english, probe, speech
 from .media import fingerprint, write_json
-from .records import array, load_object, local, numbers, require_hash, seconds, text
+from .records import array, load_object, local, numbers, require_hash, seconds, strings, text
 
 MEDIA = re.compile(r"pair-\d{8,}-\d{8,}\.png|(?:old|new)-(?:issue|audio_change|audio_candidate|mix_change)-\d{4,}\.wav")
 
@@ -80,6 +80,8 @@ def carry(data):
         target = dict(id=key, type=row["type"], reason=reason, segment=row["segment"])
         if "automatic" in row:
             target["source"] = row["source"]
+            if row.get("basis") == "measurement":
+                target["basis"] = "measurement"
         elif "reported_by" in row:
             target["source"] = row["reported_by"]
             if row.get("measurement"):
@@ -183,6 +185,34 @@ def covers(row, proof, extras, key):
     return True
 
 
+def measured_decision(data, entries, verdict, reason, author):
+    """A receipt can acknowledge a reproduced result, never override missing evidence."""
+    comparison = data.get("speech")
+    if not comparison or not entries or any(item["type"] not in speech.LABELS for _,item in entries):
+        raise ValueError("Measurement receipts require caption or narration detections")
+    old = all(key.startswith("issue:") for key,_ in entries)
+    if old:
+        if verdict not in ("fixed", "present", "unconfirmed"):
+            raise ValueError("A measurement cannot dismiss a prior issue")
+        if verdict != "unconfirmed" and any(
+                row["type"] not in ("subtitle_sync", "subtitle_speed") or not row.get("measurement")
+                or row["status"] != verdict for _,row in entries):
+            raise ValueError("Measured timing verdict must match the reproduced automatic result")
+    else:
+        if not all(key.startswith("new:") for key,_ in entries) or verdict not in ("present", "unconfirmed"):
+            raise ValueError("Use present or unconfirmed for new measurements, separately from prior issues")
+        speech.validate_decision([r for _,r in entries], "fix" if verdict == "present" else "decide",
+                                 comparison["new"])
+    for key, row in entries:
+        if verdict == "fixed":
+            lo, hi = data["common_segment"]
+            if row["segment"][0] < lo-1e-6 or row["segment"][1] > hi+1e-6:
+                raise ValueError("Cannot close an issue outside the shared interval")
+        row["automatic"] = dict(status=row["status"], verdict=row.get("verdict"))
+        row.update(basis="measurement", measurement_group=entries[0][0], source=author,
+                   review_evidence=[], status=verdict, verdict=text(reason, "measurement reason"))
+
+
 def load(root, receipt, *, recording=False):
     from .report import labels, source_name
     path = local(root, "diff.json")
@@ -208,11 +238,13 @@ def load(root, receipt, *, recording=False):
     cfg = budget.check_config(data["viewing"])
     if receipt is None:
         return data
-    if not cfg["total"]:
+    if cfg["mode"] == "local":
         raise ValueError("Local mode is detector-only. Use a guided diff for viewing receipts")
     require_hash(receipt, fingerprint(path), "Comparison review")
     author = source_name(receipt)
     seen, heard = labels(receipt, "seen"), labels(receipt, "heard")
+    if cfg["mode"] == "speech" and seen:
+        raise ValueError("Speech mode excludes picture review")
     extras, indexes = {}, {}
     pins = receipt.setdefault("extra_indexes", {})
     for name in seen:
@@ -232,6 +264,13 @@ def load(root, receipt, *, recording=False):
     viewed = set(seen + heard)
     available = dict(rows(data))
     for decision in array(receipt["decisions"], "decisions"):
+        if decision.get("basis") == "measurement":
+            keys = strings(decision["issues"], "comparison IDs")
+            if len(set(keys)) != len(keys) or not set(keys) <= available.keys() or decision.get("evidence"):
+                raise ValueError("Use distinct open measurement IDs without playback evidence")
+            measured_decision(data, [(key,available.pop(key)) for key in keys],
+                              decision["verdict"], decision["reason"], author)
+            continue
         key = text(decision["issue"], "comparison id")
         row = available.pop(key, None)
         if row is None:
@@ -264,10 +303,16 @@ def load(root, receipt, *, recording=False):
 
 
 def record(root, receipt, args):
-    if any((args.issue, args.verdict, args.reason, args.evidence)):
-        if not all((args.issue, args.verdict, args.reason, args.evidence)):
-            raise ValueError("Use --issue, --verdict, --reason and --evidence together")
-        receipt["decisions"].append(dict(issue=args.issue, verdict=args.verdict,
+    if args.measured:
+        if (not all((args.issue, args.verdict, args.reason))
+                or any((args.seen, args.heard, args.evidence))):
+            raise ValueError("Use --measured --issue ID ... --verdict RESULT --reason TEXT without media receipts")
+        receipt["decisions"].append(dict(issues=args.issue, verdict=args.verdict,
+                                         basis="measurement", reason=args.reason))
+    elif any((args.issue, args.verdict, args.reason, args.evidence)):
+        if not all((args.issue, args.verdict, args.reason, args.evidence)) or len(args.issue) != 1:
+            raise ValueError("Use one --issue, --verdict, --reason and --evidence together")
+        receipt["decisions"].append(dict(issue=args.issue[0], verdict=args.verdict,
                                          reason=args.reason, evidence=args.evidence))
     load(root, receipt, recording=True)
 

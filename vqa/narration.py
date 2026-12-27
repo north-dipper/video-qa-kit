@@ -115,10 +115,55 @@ def transcript(words):
     return "".join(result)
 
 
+def reuse_phrases(old, fresh, pairs):
+    """Reconcile ASR jitter only across byte-equivalent input at the same playback times.
+
+    Segment the union of both readings at shared pauses. Never splice a word,
+    or infer equal sound from equal spelling, level, timing or duration.
+    """
+    if not old or not fresh or not pairs:
+        return fresh, []
+    spans = []
+    for side, tokens in enumerate((old, fresh)):
+        for token in tokens:
+            spans.append((token["start"], token["end"], side, token))
+    phrases = []
+    for a, b, side, token in sorted(spans, key=lambda item: item[0]):
+        if not phrases or a - phrases[-1][1] > .4:
+            phrases.append([a, b, [], []])
+        group = phrases[-1]
+        group[1] = max(b, group[1])
+        group[2+side].append(token)
+    result, reused = [], []
+    for a, b, previous, current in phrases:
+        start = max(0, int((a-.2)*RATE))
+        stop = int(np.ceil((b+.2)*RATE))
+        if (previous and current and previous != current
+                and all(min(len(left),len(right)) >= int(np.ceil(b*RATE))
+                        and np.array_equal(left[start:stop], right[start:stop]) for left,right in pairs)):
+            reused.append(dict(segment=[a,b], recognized=current))
+            result.extend(previous)
+        else:
+            result.extend(current)
+    return result, reused
+
+
+def timing_notes(info, en):
+    for row in info.get("timings", []):
+        if row["conflict"]:
+            i = row["cue"]
+            a, b = row["mix"]
+            c, d = row["voice"]
+            yield (f"Cue {i} timing sources disagree. Mix {a:g}–{b:g} s, voice stem {c:g}–{d:g} s. "
+                   "Check before retiming." if en else
+                   f"第 {i} 条时间来源不一致。成片 {a:g} 至 {b:g} 秒，人声分轨 {c:g} 至 {d:g} 秒。先核对再调字幕。")
+
+
 def details(info, en):
     """Readable measurements for both probe and review, independent of any verdict."""
     if not info:
         return
+    yield from timing_notes(info, en)
     for key, zh, label in [("words", "成片听写", "Export transcript"),
                            ("voice_words", "人声分轨听写", "Voice stem transcript")]:
         if info.get(key) is not None:
