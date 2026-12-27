@@ -70,6 +70,8 @@ def carry(data):
     new = data["new"]
     result = dict(sha256=new["sha256"], issues=[], unmapped=[],
                   history=[*data.get("history", []), history_entry(data)])
+    if data.get("speech"):
+        result["speech"] = dict(inputs=data["speech"]["new"]["inputs"])
     for key, row in rows(data):
         if row["status"] in ("fixed", "dismissed"):
             continue

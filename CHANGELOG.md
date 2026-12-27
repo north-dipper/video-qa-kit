@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- Check external UTF-8 SRT timing, reading speed and wording. Compare scripts, subtitles and independently recognized speech. Flag possible masking from aligned voice and background stems.
+- Align a local read to a script with optional CPU speech recognition. Export a draft SRT and shot timeline when every token matches and the cues fit.
+- Review caption and transcript changes across cuts. Keep skipped checks visible and playback evidence available for judgment.
+
 ## [0.3.1](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.3.1) · 2026-12-25
 
 - Fixed the HTML report header to show “Review” in English and “审片单” in Chinese instead of the literal `{brand}` placeholder.

@@ -1,4 +1,6 @@
 """English copy for built-in measurements. Never translate reviewer-supplied prose."""
+from . import speech
+
 LABELS = dict(decode="full decode", frame_count="frame count", timestamps="timestamps",
               planned_frames="planned frames not yet viewed in full", focus_pass="detail pass",
               unexpected_insert="unexpected footage",
@@ -8,11 +10,15 @@ LABELS = dict(decode="full decode", frame_count="frame count", timestamps="times
               cuts="possible cuts", loudness="loudness", true_peak="true peak",
               clipping="clipping", silence="silence", av_offset="offset from reference",
               visual_semantics="visual content and movement", audio_visual_events="sound and picture sync")
+LABELS.update({k: v[1] for k, v in speech.LABELS.items()})
+LABELS[speech.MISSING] = "speech recognition (install video-qa-kit[speech])"
 PRIORITY = {"high": "Check first", "normal": "Review", "low": "Lower priority"}
 STATUS = {"present": "Confirmed, decision needed", "unconfirmed": "Unconfirmed", "pending": "Pending"}
 
 
 def describe(row):
+    if "reason_en" in row:
+        return row["reason_en"]
     kind = row["type"]
     start, end = row["segment"]
     n = len(row["frames"])
@@ -102,6 +108,7 @@ def coverage(data):
 
 
 def probe_markdown(data):
+    from .render import md
     from .probe import luma
     v = data["video"]
     lines = ["# Technical scan", f"{v['frame_count']} frames, {v['width']} × {v['height']}, "
@@ -119,7 +126,7 @@ def probe_markdown(data):
         lines.append(f"### {a:.4f}–{b:.4f} s · {PRIORITY[row['priority']]} · {LABELS[row['type']]}")
         if ns:
             lines.append(f"{label} {ns[0]}–{ns[-1]}")
-        lines.append(row["reason"])
+        lines.append(md(row["reason"]) if row["type"] in speech.LABELS else row["reason"])
         if luma(row, True):
             lines.append(luma(row, True))
         for key in row["evidence"]:

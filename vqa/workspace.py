@@ -97,7 +97,7 @@ def review(ff, args, out):
     if not guided and (args.budget is not None or args.timeline):
         raise ValueError("Local mode has no frame plan. Omit --budget and --timeline")
     digest = fingerprint(video)
-    t, findings = probe.scan(ff, video, args.reference, signals=guided)
+    t, findings = probe.scan(ff, video, args.reference, signals=guided, options=args)
     if findings["sha256"] != digest:
         raise ValueError("The video changed during the scan")
     (out / "probe").mkdir()
@@ -108,10 +108,10 @@ def review(ff, args, out):
         if fingerprint(video) != digest:
             raise ValueError("The video changed during export")
         report.export(out, out, None, lang)
-        print("Local measurements only. Read brief.txt. No viewing queue or model calls.")
+        print("Local measurements only. Read brief.txt. No viewing queue or external model calls.")
         return
     items = [f for f in findings["findings"] if f["type"] != "av_offset"
-             and not (args.visual_only and f["type"] in probe.AUDIO)]
+             and not (args.visual_only and (f["type"] in probe.AUDIO or f["type"] in probe.speech.SOUND))]
     timeline = plan.read_events(args.timeline, t)
     count = args.budget or budget.MODES[config["mode"]][0]
     data = plan.build(video, digest, t, count, timeline, items,
@@ -133,7 +133,7 @@ def review(ff, args, out):
     report.export(out, out, None, lang)
     print(f"{len(index['sheets'])} overview sheets, {len(index['frames'])} frames, "
           f"{len(items)} planning cues. {config['mode']}: {config['total']} images maximum. "
-          "Use vqa queue to plan viewing. No model was called.")
+          "Use vqa queue to plan viewing. No external model was called.")
 
 
 def cached_scan(work, initial):
@@ -158,7 +158,7 @@ def cached_scan(work, initial):
     t = Timeline(pts[:-1], float(pts[-1]), v["width"], v["height"],
                  Fraction(v["nominal_fps"]), 0., v["has_audio"])
     items = [i for i in measured["findings"] if i["type"] != "av_offset"
-             and not (initial.get("visual_only") and i["type"] in probe.AUDIO)]
+             and not (initial.get("visual_only") and (i["type"] in probe.AUDIO or i["type"] in probe.speech.SOUND))]
     return t, items, measured["cuts"], measured["signals"]
 
 

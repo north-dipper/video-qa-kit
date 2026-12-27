@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · [Download 0.3.1](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.3.1) · [PyPI](https://pypi.org/project/video-qa-kit/) · [Review guide in Chinese](docs/review.md) · [Agent skill](skill/SKILL.md)
 
-Find a one-frame flash, see exactly where it happened, and check the same moment after the next edit. Video QA Kit scans local video and audio, collects evidence by frame number, and builds an offline report. Review it yourself or give selected frames to an assistant. The CLI makes no model calls or uploads.
+Find a one-frame flash, see exactly where it happened, and check the same moment after the next edit. Video QA Kit scans local video and audio, collects evidence by frame number, and builds an offline report. Review it yourself or give selected frames to an assistant. The CLI keeps media local. The optional speech check runs a model from a directory you provide.
 
 **Using an assistant?** Open the folder with both cuts in Codex or Claude Code, or put them in a cloud workspace that can run Python and FFmpeg. Give your assistant the [review instructions](skill/SKILL.md) and tell it which version came first. For example:
 
@@ -37,6 +37,16 @@ The first run downloads dependencies, including a bundled FFmpeg on supported pl
 | Guided, including uncertain observations | 8 | 2 | 0.166 |
 
 The [Spotlight](https://spotlight-video.github.io/) scorer pairs observations by timing and description. We used a 0.70 threshold. M averages qualifying pair scores per clip, with zero for no matches, then averages across clips. One baseline match linked different events on inspection. Unmatched observations also need review. These pilot counts cannot establish general accuracy. The revised method (v4) still needs a fresh blind test.
+
+## Captions and narration
+
+Have a script and an SRT file? Check reading speed and compare the text locally, even without a speech model.
+
+```sh
+vqa review cut.mp4 --subtitles captions.srt --script script.txt --mode local --lang en --speech-language en --out scan
+```
+
+For speech timing or a missing spoken word, [set up the optional local recognizer](docs/speech.md). It listens to the exported mix without seeing your script. The report distinguishes a measured timing offset from a possible transcription error. You can also generate a draft SRT from a narration track and compare caption revisions.
 
 ## First run
 

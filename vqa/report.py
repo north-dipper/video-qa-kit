@@ -131,7 +131,7 @@ class Review:
         if key in p.candidates:
             item = p.candidates[key]
             support = source_frames(p, proof)
-            if item["type"] in ("silence", "clipping", "av_offset"):
+            if item["type"] in SOUND:
                 covered = set(proof).intersection(item["evidence"])
             elif "neighbors" in item:
                 covered = set(item["neighbors"]) <= support
@@ -272,7 +272,7 @@ def compose(p, raw):
     for s in suspects:
         if s["outcome"] == "pending" or s.get("unviewed_ranges") or s["unviewed_neighbors"]:
             unchecked.append(s["id"])
-    blockers = []
+    blockers = list(p.probe.get("speech", {}).get("gaps", []))
     usage = budget.usage(p, config, raw or {}) if config else None
     progress = budget.progress(p, review.full) if config and config["primary"] else None
     if progress and not progress["complete"]:
@@ -342,6 +342,8 @@ def compose(p, raw):
         data["coverage"].update(progress)
     if peer:
         data["peer"] = peer
+    if "speech" in p.probe:
+        data["speech"] = p.probe["speech"]
     if "audio" in p.probe:
         data["audio"] = p.probe["audio"]
     if raw is not None:
@@ -493,7 +495,7 @@ def export(work, out, review, lang=None):
         if data["lang"] == "en":
             row["reason"] = english.describe(row)
         elif packet.probe.get("lang") == "en":
-            row["reason"] = probe.LABELS.get(row["type"], row["type"])
+            row["reason"] = row.get("reason_zh", probe.LABELS.get(row["type"], row["type"]))
     markdown, html = render(data)
     if out != work:
         for name in data["assets"]:

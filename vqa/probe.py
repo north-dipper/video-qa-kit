@@ -1,7 +1,7 @@
 """Local measurements and review candidates. Findings are not editorial verdicts."""
 import numpy as np
 
-from . import audio, local
+from . import audio, local, speech
 from .frames import stills
 from .media import decode, fingerprint, write_json
 
@@ -154,11 +154,15 @@ LABELS = {
 }
 
 
+LABELS.update({k: v[0] for k, v in speech.LABELS.items()})
+LABELS[speech.MISSING] = "听写（未装语音识别依赖）"
+
+
 def evidence(ff, video, t, items, out):
     # Keep filenames tied to actual decoded frames, even across timestamp gaps.
     groups = []
     for item in items:
-        if item["type"] in AUDIO or item["type"] == "av_offset":
+        if item["type"] in AUDIO or item["type"] == "av_offset" or item["type"] in speech.SOUND:
             groups.append([])
         elif "neighbors" in item:
             groups.append(item["neighbors"])
@@ -181,6 +185,7 @@ def evidence(ff, video, t, items, out):
 
 
 def report(data):
+    from .render import md
     m = data["video"]
     lines = ["# 视频体检", "", f"{m['frame_count']} 帧，{m['width']} × {m['height']}，"
              f"画面时长 {m['end_s'] - m['start_s']:.3f} 秒。",
@@ -211,7 +216,8 @@ def report(data):
             ids += f"–{ns[-1]}"
         a, b = item["segment"]
         rank = {"high": "优先看", "normal": "建议看", "low": "可后看"}[priority(item)]
-        lines.extend([f"### {a:.4f}–{b:.4f} 秒 {ids} · {rank}", "", item["reason"], ""])
+        reason = md(item["reason"]) if item["type"] in speech.LABELS else item["reason"]
+        lines.extend([f"### {a:.4f}–{b:.4f} 秒 {ids} · {rank}", "", reason, ""])
         if luma(item):
             lines.append(luma(item))
         for path in item["evidence"]:
@@ -230,7 +236,7 @@ def report(data):
     return "\n".join(lines) + "\n"
 
 
-def scan(ff, video, reference=None, *, signals=False):
+def scan(ff, video, reference=None, *, signals=False, options=None):
     """Share a single analysis pass with the guided review workflow."""
     pictures = Pictures(signals=signals)
     t = decode(ff, video, pictures.add)
@@ -254,6 +260,14 @@ def scan(ff, video, reference=None, *, signals=False):
         unchecked.extend(AUDIO)
     if "av_offset" not in checked:
         unchecked.append("av_offset")
+    additional, detail = speech.scan(ff, video, t, options)
+    if detail:
+        data["speech"] = detail
+        items.extend(additional)
+        checked.extend(detail["checked"])
+        unchecked.extend(detail["unchecked"])
+    else:
+        unchecked.extend(speech.LABELS)
     items.sort(key=lambda i: i["segment"][0])
     for item in items:
         item["priority"] = priority(item)
@@ -277,6 +291,6 @@ def export(ff, video, t, data, out, lang="zh"):
 
 
 def run(ff, args, out):
-    t, data = scan(ff, args.video, args.reference)
+    t, data = scan(ff, args.video, args.reference, options=args)
     export(ff, args.video, t, data, out, args.lang)
     print(f"{t.count} frames, {len(data['findings'])} review candidates, {len(data['cuts'])} possible cuts")

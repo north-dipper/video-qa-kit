@@ -4,11 +4,13 @@ import re
 from urllib.parse import quote
 from collections import Counter
 
+from . import speech
 from .english import LABELS
 from .probe import LABELS as ZH, luma
 from .render import sentence
 
 VERDICTS = {
+    "请核对字幕、原稿或人声证据，未自动判定修复。": "Check the subtitles, script or speech. Repair not verified automatically.",
     "新版没有覆盖原区间。": "The new edit does not cover this interval.",
     "需按原问题复看，画面差值不能证明内容是否修好。": "Recheck the content. A change alone does not establish a fix.",
     "缺少可对照的音轨。": "A soundtrack is missing.",
@@ -57,6 +59,7 @@ def english_markdown(data):
         lines.extend([f"### {row['id']} · {row['status'].capitalize()} · {interval}",
                       label + " — " + plain(row["reason"] or row["type"]), *decision(row, True)])
         pairs(row)
+    lines.extend(plain(s) for s in speech.describe_changes(data, True))
     lines.append("## Sound")
     sound, masters = data["audio"], data["mixes"]
     if masters:
@@ -145,7 +148,7 @@ def chinese_descriptions(data):
         measured = row.get("automatic", row)
         measured["verdict"] = verdicts[measured["verdict"]]
     for row in data["new_findings"]:
-        row["reason"] = NAMES[row["type"]]
+        row["reason"] = row.get("reason_zh", NAMES[row["type"]])
     for row in data["changes"]:
         a, b = row["frames"]
         c, d = row["new_frames"]
@@ -246,7 +249,7 @@ def brief(data, handoff):
         recap = history_summary(handoff["history"], en)
         lines[0] = (f"Across {count} cuts. {recap} {counted(left, 'open item')} remaining." if en else
                     f"共对照 {count} 版。{recap}当前还有 {left} 条待处理。")
-    if data["old"]["sha256"] == data["new"]["sha256"]:
+    if data["old"]["sha256"] == data["new"]["sha256"] and not data.get("speech"):
         lines.insert(0, "The two files are identical. Check the selected cuts." if en else
                      "两份文件内容完全相同，请核对是否选对版本。")
     for row in sorted(old + fresh, key=lambda r: r["status"] in ("fixed", "dismissed")):
@@ -288,6 +291,7 @@ def brief(data, handoff):
     if sound["state"] != "absent" and not data.get("reviewer", {}).get("heard"):
         sound_note += " No listening was logged for this comparison." if en else "本次对照没有试听记录。"
     lines.append(sound_note)
+    lines.extend(speech.describe_changes(data, en, short=True))
     if sound.get("offset_ms"):
         offset = sound["offset_ms"]
         lines.append(f"New audio is {abs(offset):g} ms {'late' if offset > 0 else 'early'}." if en else
@@ -421,6 +425,7 @@ def markdown(data):
     for note in data.get("reviewer", {}).get("unchecked", []):
         lines.extend(["未核对的部分。" + plain(note), ""])
 
+    lines.extend(plain(s) for s in speech.describe_changes(data, False))
     if issues:
         lines.extend(["## 逐条复核", ""])
     for item in issues + data["new_findings"]:

@@ -272,12 +272,22 @@ def spoken_groups(data):
         key = tuple(item.get(k) for k in ("type", "status", "action", "priority", "confidence", "source"))
         periodic = item["type"] == "flash_frame" and len(item.get("frames", [])) == 1
         detail = None if periodic else (item.get("subject"), short_reason(item))
+        if item.get("offsets") and item["type"] == "subtitle_sync" and item["source"] == "program":
+            a, b = item["offsets"]
+            if a*b > 0 and min(abs(a), abs(b)) > .3:
+                detail = ("sync", a > 0)
         groups.setdefault((key, detail), []).append(item)
     en = data.get("lang") == "en"
     for (_, detail), rows in groups.items():
         for items in (flash_runs(rows) if detail is None else [rows]):
             if len(items) == 1:
                 yield items, clean(items[0]["reason"])
+                continue
+            if detail and detail[0] == "sync" and items[0].get("offsets") and items[0]["type"] == "subtitle_sync":
+                offsets = [abs(v) for i in items for v in i["offsets"]]
+                side = ("late" if detail[1] else "early") if en else ("晚" if detail[1] else "早")
+                yield items, (f"Subtitles appear {min(offsets):g} to {max(offsets):g} seconds {side}. Check the track offset."
+                              if en else f"字幕比人声{side} {min(offsets):g} 至 {max(offsets):g} 秒，请核对整轨偏移。")
                 continue
             reasons = {}
             for item in items:
@@ -301,7 +311,7 @@ def spoken_dismissals(data, en):
             else:
                 what = f"{at} 秒的{TYPES.get(row['type'], row['type'])}"
         else:
-            what = clean(leads[key]["observation"])
+            what = clean(leads[key]["observation"]).rstrip("。.")
         yield f"Dismissed — {what}. {why}" if en else f"已排除 {what}。{why}"
 
 

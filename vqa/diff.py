@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import audio, budget, compare, frames, mixes, probe, revision
+from . import audio, budget, compare, frames, mixes, probe, revision, speech
 from .media import decode, fingerprint
 from .issues import REPEATABLE, SOUND, issue_type
 from .records import unique_object
@@ -40,6 +40,7 @@ def read_issues(path, old):
             raise ValueError("Some issues have no corresponding interval. Re-anchor unmapped issues before comparing")
         if data.get("sha256", old.sha) != old.sha:
             raise ValueError("Issue report belongs to a different old video")
+        old.prior_inputs = (data.get("speech") or {}).get("inputs", {})
         history = revision.read_history(data, old.sha)
         data = data.get("findings", data.get("issues"))
     if not isinstance(data, list):
@@ -107,6 +108,8 @@ def verdict(issue, old, new):
     if a < new.t.times[0] - 1e-6 or b > new.t.end + 1e-6:
         return "unconfirmed", "新版没有覆盖原区间。"
     kind = issue["type"]
+    if kind in speech.LABELS:
+        return "unconfirmed", "请核对字幕、原稿或人声证据，未自动判定修复。"
     if kind not in REPEATABLE or issue.get("linked_visual"):
         return "unconfirmed", "需按原问题复看，画面差值不能证明内容是否修好。"
     if kind in SOUND and not (old.t.has_audio and new.t.has_audio):
@@ -338,6 +341,7 @@ def run(ff, args, out):
     new = Cut(ff, args.new)
     comp = compare.differences(ff, args, old.t, new.t)
     scan_tracks(ff, old, new)
+    speech_diff = speech.compare_cuts(ff, args, old, new)
     review(issues, comp, old, new)
     fresh = new_detections(old, new, comp)
     sound = soundtrack(ff, old, new, issues, fresh, out)
@@ -359,7 +363,9 @@ def run(ff, args, out):
         checked.append("mix_change")
     else:
         unchecked.append("mix_change")
-    data = dict(old=old.info(), new=new.info(), history=history, checked=checked, unchecked=unchecked,
+    for key in ("subtitles", "narration"):
+        (checked if speech_diff and speech_diff[key] is not None else unchecked).append(key + "_change")
+    data = dict(speech=speech_diff, old=old.info(), new=new.info(), history=history, checked=checked, unchecked=unchecked,
                 alignment="nearest_pts", common_segment=[float(comp.times[0]), float(comp.end)],
                 block_threshold=compare.BLOCK_THRESHOLD, grid=[compare.WIDTH, compare.HEIGHT],
                 findings=issues, new_findings=fresh, changes=changes, audio=sound, mixes=masters,

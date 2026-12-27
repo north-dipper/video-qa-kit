@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-from . import __version__, budget, demo, diff, frames, issues, plan, probe, report, workspace
+from . import __version__, alignment, budget, demo, diff, frames, issues, plan, probe, report, workspace
 from .media import FFmpeg
 
 
@@ -58,6 +58,7 @@ def parser():
         ("report", report.run, "Merge measured and reviewed findings into HTML, Markdown and JSON"),
         ("demo", demo.run, "Compare a one-frame flash and a sound dropout with a clean cut"),
         ("skill", workspace.skill, "Copy the bundled video-review skill into a new directory"),
+        ("align", alignment.run, "Align one sentence per line to local narration"),
         ("probe", probe.run, "Decode and inspect video and audio"),
         ("frames", frames.run, "Extract source frames, a contact sheet, a clip or audio"),
         ("plan", plan.run, "Pick frames for a review within a fixed budget"),
@@ -95,6 +96,18 @@ def parser():
             cmd.add_argument("--mode", choices=list(budget.MODES), default="standard",
                              help="Image allowance: local 0, quick 8, standard 20, deep 40, pro 40 + 8")
             cmd.add_argument("--max-images", type=positive_int, help="Lower the image allowance, including peer")
+        if name in ("review", "probe", "diff"):
+            pair = name == "diff"
+            for flag, doc in [("subtitles", "UTF-8 SRT"), ("script", "Approved UTF-8 text")]:
+                cmd.add_argument("--"+flag, type=Path, nargs=2 if pair else None,
+                                 help=doc + (" files, old then new" if pair else " file"))
+            cmd.add_argument("--speech-language", choices=("zh", "en"), default="zh",
+                             help="Spoken language, independent of --lang")
+            cmd.add_argument("--speech-model", type=Path, help="Local faster-whisper directory for offline ASR")
+            cmd.add_argument("--stems", type=Path, nargs=4 if pair else 2, metavar="WAV",
+                             help="Aligned voice and background at mix levels" +
+                                  (" for the old cut, then the new cut" if pair else ""))
+            cmd.add_argument("--max-cps", type=number, help="Reading speed limit (zh 8, en 17)")
         if name in ("queue", "peer"):
             cmd.add_argument("work", type=Path, help="Existing review or comparison" if name == "queue"
                              else "Existing review workspace")
@@ -121,6 +134,12 @@ def parser():
             continue
         cmd.add_argument("video", type=Path, metavar="old" if name == "diff" else "video")
         cmd.add_argument("--ffmpeg", default=default_ffmpeg())
+        if name == "align":
+            cmd.add_argument("--speech-model", type=Path, required=True, help="Local faster-whisper directory")
+            cmd.add_argument("--speech-language", choices=("zh", "en"), required=True)
+            cmd.add_argument("--script", type=Path, required=True, help="UTF-8, one sentence per line")
+            cmd.add_argument("--out", type=Path, required=True)
+            continue
         if name == "focus":
             cmd.add_argument("--work", required=True, type=Path, help="Review workspace. Writes WORK/second")
             cmd.add_argument("--timeline", type=Path, help="Defaults to WORK/actions.json if present")
@@ -202,6 +221,8 @@ def main():
             raise ValueError("Choose a regular --out path, not a symbolic link")
         out = args.out.resolve()
         if args.run is workspace.review:
+            if args.previous and (args.subtitles or args.script or args.speech_model or args.stems):
+                raise ValueError("Review sidecars in a fresh workspace without --previous")
             workspace.check_previous(args.video, args.previous, out)
         if args.run is plan.run:
             if out.exists():

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "video-qa-kit"
-version = "0.3.1"
+version = "0.4.0"
 requires-python = ">=3.10"
 description = "Local video inspection and evidence for editors and agents"
 readme = "PYPI.md"
@@ -20,6 +20,7 @@ Changelog = "https://github.com/north-dipper/video-qa-kit/releases"
 
 [project.optional-dependencies]
 ffmpeg = ["imageio-ffmpeg==0.8.2"]
+speech = ["faster-whisper>=1.2.1,<2"]
 
 [project.scripts]
 vqa = "vqa.cli:main"
