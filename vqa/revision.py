@@ -66,14 +66,31 @@ def read_history(data, digest):
     return history
 
 
+def intentional_holds(data):
+    """Recover exact intervals from a single review or a comparison handoff."""
+    holds = list(array(data.get("intentional_holds", []), "intentional holds"))
+    dismissed = {r["target"] for r in data.get("dismissed", [])}
+    for row in data.get("detector", {}).get("candidates", []):
+        if row["type"] in STILLS and row["id"] in dismissed:
+            holds.append(dict(type=row["type"], segment=row["segment"]))
+    for hold in holds:
+        a, b = map(seconds, hold["segment"])
+        if hold["type"] not in STILLS or not 0 <= a < b:
+            raise ValueError("Invalid intentional hold")
+    return holds
+
+
 def carry(data):
     """Use the new cut's coordinate system. Do not reset closed issues to pending."""
     new = data["new"]
     result = dict(sha256=new["sha256"], issues=[], unmapped=[],
+                  intentional_holds=intentional_holds(data),
                   history=[*data.get("history", []), history_entry(data)])
     if data.get("speech"):
         result["speech"] = dict(inputs=data["speech"]["new"]["inputs"])
     for key, row in rows(data):
+        if row["status"] == "dismissed" and row["type"] in STILLS:
+            result["intentional_holds"].append(dict(type=row["type"], segment=row["segment"]))
         if row["status"] in ("fixed", "dismissed"):
             continue
         current = key.startswith("new:")
@@ -300,7 +317,12 @@ def load(root, receipt, *, recording=False):
         a, b = row["segment"]
         start, end = data["common_segment"]
         if verdict in ("fixed", "dismissed"):
-            if a < start-1e-6 or b > end+1e-6:
+            if local_only and key.startswith("new:"):
+                # Newly appended credits have no matching old frames. The editor
+                # declares intent for a detection on the new file alone.
+                if a < data["new"]["start_s"]-1e-6 or b > data["new"]["end_s"]+1e-6:
+                    raise ValueError("Hold outside the new cut")
+            elif a < start-1e-6 or b > end+1e-6:
                 raise ValueError("Cannot close an issue outside the shared interval")
             if row.get("partial_audio"):
                 raise ValueError("Cannot close a longer issue from a partial audio excerpt")

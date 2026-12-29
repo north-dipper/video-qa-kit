@@ -61,6 +61,7 @@ class ReviewTests(unittest.TestCase):
         self.assertIn("No viewing logged", (first/"brief.txt").read_text(encoding="utf-8"))
         self.cli("review", cuts[1], "--mode", "local")
         data = json.loads((second/"diff.json").read_bytes())
+        self.assertEqual(data["intentional_holds"], [dict(type="freeze",segment=[3,4])])
         old, = data["findings"]
         self.assertEqual((old["frames"], old["status"]), ([20], "present"))
         extra, = data["new_findings"]
@@ -87,6 +88,30 @@ class ReviewTests(unittest.TestCase):
                  "--reason", "Intentional step", ok=True)
         self.cli("diff", cuts[1], cuts[2], "--issues", second, "--out", project/"again")
         self.assertFalse(json.loads((project/"again/issues.json").read_bytes())["issues"])
+
+    def test_appended_hold_can_be_explained_without_an_old_frame(self):
+        ff = FFmpeg(os.getenv("FFMPEG", "ffmpeg"))
+        project = self.root/"extra credits"
+        project.mkdir()
+        for version, duration in [(1,4),(2,4.5)]:
+            path = project/f"v{version}.mp4"
+            ff.run("-f","lavfi","-i",f"nullsrc=s=160x90:r=24:d={duration},"
+                   "geq=lum='if(gte(N,72),175,50+N)':cb=128:cr=128",
+                   "-c:v","libx264","-threads",1,"-qp",0,path)
+            self.cli("review", path, "--mode", "local")
+            if version == 1:
+                self.cli("record", project/"v1.mp4.vqa", "--source","human",
+                         "--dismiss","1","End card")
+        w = project/"v2.mp4.vqa"
+        extra, = json.loads((w/"diff.json").read_bytes())["new_findings"]
+        self.assertEqual(extra["segment"], [4,4.5])
+        self.assertEqual(extra["frames"], list(range(96,108)))
+        flags = ["--source","human","--issue","new:1","--reason","Longer credits"]
+        self.cli("record", w, *flags, "--verdict","fixed",ok=False)
+        self.cli("record", w, *flags, "--verdict","dismissed")
+        self.cli("report", w)
+        self.assertFalse(json.loads((w/"final/issues.json").read_bytes())["issues"])
+        self.assertIn("未看画面", (w/"brief.txt").read_text(encoding="utf-8"))
 
     def test_local_explanation_cannot_claim_a_review_or_hide_other_alerts(self):
         w = self.root/"local-hold"
@@ -122,11 +147,20 @@ class ReviewTests(unittest.TestCase):
         def event(start, end):
             return dict(type="freeze", segment=[start/24, end/24], frames=list(range(start,end)))
         def cut(*pairs):
-            return SimpleNamespace(t=SimpleNamespace(times=np.arange(120)/24),
+            return SimpleNamespace(t=SimpleNamespace(times=np.arange(120)/24), intentional_holds=[],
                                    findings=[event(a,b) for a,b in pairs])
         old = cut((1,30),(50,90))
-        added = list(added_events(old, cut((0,91))))
+        self.assertEqual(list(added_events(old,cut((0,91)))), [])
+        old.intentional_holds = old.findings
+        merged = cut((0,91))
+        added = list(added_events(old, merged))
         self.assertEqual([r["frames"] for r in added], [[0],list(range(30,50)),[90]])
+        self.assertEqual([h["segment"] for h in merged.intentional_holds],
+                         [h["segment"] for h in old.intentional_holds])
+        shorter = cut((2,28))
+        self.assertEqual(list(added_events(old,shorter)), [])
+        self.assertEqual(shorter.intentional_holds, [dict(type="freeze",segment=[2/24,28/24])])
+        self.assertEqual([r["frames"] for r in added_events(shorter,cut((1,30)))], [[1],[28,29]])
         self.assertEqual(list(added_events(old,cut((2,28),(50,90)))), [])
         self.assertEqual(list(added_events(old,cut((90,120)))), [event(90,120)])
 

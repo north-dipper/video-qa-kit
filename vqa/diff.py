@@ -8,7 +8,7 @@ import numpy as np
 
 from . import audio, budget, compare, frames, mixes, probe, revision, sheets, speech
 from .media import decode, fingerprint
-from .issues import REPEATABLE, SOUND, STILLS, issue_type
+from .issues import REPEATABLE, SOUND, issue_type
 from .records import unique_object
 
 
@@ -19,6 +19,7 @@ class Cut:
         self.pictures = probe.Pictures()
         self.t = decode(ff, path, None if speech_only else self.pictures.add)
         self.findings, self.cuts = ([], []) if speech_only else self.pictures.analyse(self.t)
+        self.intentional_holds = []
         self.audio_end = 0
 
     def info(self):
@@ -41,6 +42,7 @@ def read_issues(path, old):
         if data.get("sha256", old.sha) != old.sha:
             raise ValueError("Issue report belongs to a different old video")
         old.prior_inputs = (data.get("speech") or {}).get("inputs", {})
+        old.intentional_holds = revision.intentional_holds(data)
         history = revision.read_history(data, old.sha)
         data = data.get("findings", data.get("issues"))
     if not isinstance(data, list):
@@ -213,12 +215,26 @@ def added_events(old, new):
     prior = {}
     for row in sorted(old.findings, key=lambda f: f["segment"][0], reverse=True):
         prior.setdefault(row["type"], []).append(row["segment"])
+    # Only follow explicitly dismissed holds. Removing a flash between still
+    # pictures must not introduce an unrelated freeze alert.
+    declared = {}
+    for hold in sorted(old.intentional_holds, key=lambda h: h["segment"][0], reverse=True):
+        declared.setdefault(hold["type"], []).append(hold["segment"])
     for row in sorted(new.findings, key=lambda f: f["segment"][0]):
         windows = prior.get(row["type"], [])
         while windows and windows[-1][1] <= row["segment"][0] + 1e-7:
             windows.pop()
         if windows and overlap(windows[-1], row["segment"]):
-            if row["type"] in STILLS:
+            holds = declared.get(row["type"], [])
+            start, end = row["segment"]
+            while holds and holds[-1][1] <= start + 1e-7:
+                holds.pop()
+            if holds and overlap(holds[-1], row["segment"]):
+                for a, b in reversed(holds):
+                    if a >= end - 1e-7:
+                        break
+                    if b > start + 1e-7:
+                        new.intentional_holds.append(dict(type=row["type"], segment=[max(a, start), min(b, end)]))
                 yield from added_hold_spans(row, windows, new.t)
             continue
         yield row
@@ -452,6 +468,7 @@ def run(ff, args, out):
                 common_segment=[start,end] if speech_only else [float(comp.times[0]), float(comp.end)],
                 block_threshold=compare.BLOCK_THRESHOLD, grid=[compare.WIDTH, compare.HEIGHT],
                 findings=issues, new_findings=fresh, changes=changes, audio=sound, mixes=masters,
+                intentional_holds=new.intentional_holds,
                 viewing=config, same_timeline=(old.t.count == new.t.count and
                     abs(old.t.end-new.t.end) < 1e-5 and
                     bool(np.allclose(old.t.times, new.t.times, rtol=0, atol=1e-5))))
