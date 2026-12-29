@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.5.1](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.5.1) · 2026-12-30
+
+- In local mode an editor can dismiss a specific freeze or duplicate-frame alert with a reason. The brief distinguishes this explanation from watching the video. Other alerts stay open.
+- Comparing cuts now flags the extra span when a hold of the same type starts earlier or ends later. A card meant to hold from 3 to 4 seconds that starts at 2.5 seconds triggers an alert for 2.5 to 3 seconds.
+
 ## [0.5.0](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.5.0) · 2026-12-29
 
 - Read the current decision in the same `brief.txt` after each record. Older briefs go into `history/`. Separate receipt exports keep the current brief intact.

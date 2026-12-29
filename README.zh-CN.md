@@ -1,6 +1,6 @@
 # Video QA Kit
 
-[English](README.md) · [免安装看示例](https://github.com/north-dipper/video-qa-kit/releases/download/v0.5.0/video-qa-kit-0.5.0.zip) · [安装](#安装和试用) · [PyPI](https://pypi.org/project/video-qa-kit/)
+[English](README.md) · [免安装看示例](https://github.com/north-dipper/video-qa-kit/releases/download/v0.5.1/video-qa-kit-0.5.1.zip) · [安装](#安装和试用) · [PyPI](https://pypi.org/project/video-qa-kit/)
 
 **哪一秒闪白了？哪句字幕跟旁白没对上？** Video QA Kit 在本地检查成片，把需要回看的时间、画面和声音列出来。核对旁白需要选装语音模型。
 
@@ -20,16 +20,16 @@ vqa review "短片.mp4" --mode local
 
 ## 安装和试用
 
-想先看效果，解压上面的 0.5.0 体验包，打开 `example/report.html`，也可以直接听 `example/brief.txt`。
+想先看效果，解压上面的 0.5.1 体验包，打开 `example/report.html`，也可以直接听 `example/brief.txt`。
 
 在 Python 3.10 或更新版本的独立环境里安装。支持的平台会一起装好 FFmpeg。已有 FFmpeg 6 或更新版本和 libx264 时，可以省去 `[ffmpeg]`。
 
 ```sh
-python -m pip install "video-qa-kit[ffmpeg]==0.5.0"
+python -m pip install "video-qa-kit[ffmpeg]==0.5.1"
 vqa demo
 ```
 
-四秒示例在第 2 秒闪白，2.6 到 3.4 秒海浪声中断。看 `demo/report.html`，再听 `demo/comparison/brief.txt` 里的修订结果。装有 uv 也可在可写目录直接运行 `uvx --from "video-qa-kit[ffmpeg]==0.5.0" vqa demo`。英文报告加 `--lang en`。从源码安装时，在源码目录运行 `python -m pip install ".[ffmpeg]"`。
+四秒示例在第 2 秒闪白，2.6 到 3.4 秒海浪声中断。看 `demo/report.html`，再听 `demo/comparison/brief.txt` 里的修订结果。装有 uv 也可在可写目录直接运行 `uvx --from "video-qa-kit[ffmpeg]==0.5.1" vqa demo`。英文报告加 `--lang en`。从源码安装时，在源码目录运行 `python -m pip install ".[ffmpeg]"`。
 
 ## 改过再查
 
@@ -42,6 +42,16 @@ vqa review 短片-v3.mp4 --mode local
 ```
 
 两版名称不规则时用 `vqa diff 初剪.mp4 定稿.mp4`。先前检查过初剪，它会接上旧片旁的报告。只想单独检查某一版，用 `--out 新目录`。比较依据播放时间，重剪换序后要重新定位。对照只查改动，不能据此批准整片。
+
+### 片尾字幕本来就要停几秒
+
+用 `--mode local` 检查后，在 `短片.mp4.vqa/report.md` 核对时间和编号。假设那段定格是 `probe:2`，可以在检查下一版前写明原因。
+
+```sh
+vqa record "短片.mp4.vqa" --source human --dismiss 2 "片尾字幕卡，有意静止"
+```
+
+直接读更新后的 `brief.txt`。只排除指定的定格或重复帧，其他提醒保留。比如原来停在 3 到 4 秒，下一版同一段定格从 2.5 秒就开始了，工具会单独报 2.5 到 3 秒。已在对照两版时，用[对照报告的编号](docs/diff-plan.md)。
 
 ## 需要看画面或查字幕时
 

@@ -5,7 +5,7 @@ import shutil
 from tempfile import TemporaryDirectory
 
 from . import budget, english, probe
-from .issues import SOUND, issue_type
+from .issues import SOUND, STILLS, check_local_receipt, issue_type
 from .media import fingerprint, write_json
 from .records import Packet, array, load_object, local, numbers, ranges, require_hash, seconds, strings, text
 
@@ -65,10 +65,12 @@ class Review:
         self.findings = []
         self.accepted = False
 
-    def read(self):
+    def read(self, *, local_only=False):
         p, data = self.packet, self.data
         require_hash(data, p.digest, "Review")
         self.source = source_name(data)
+        if local_only:
+            check_local_receipt(data, data.get("dismissed"))
         approve = data.get("approve", False)
         if type(approve) is not bool:
             raise ValueError("approve must be true or false")
@@ -98,6 +100,14 @@ class Review:
             self.add_measurement(row)
         for row in array(data.get("dismissed", []), "dismissed"):
             key = text(row.get("target"), "dismissal target")
+            if local_only:
+                if (row.get("probe_sha256") != p.probe_hash or row.get("evidence")
+                        or key in self.resolved or p.candidates.get(key, {}).get("type") not in STILLS):
+                    raise ValueError("Explain one open freeze or duplicate-frame alert from this scan")
+                self.resolved[key] = "dismissed"
+                self.dismissed.append(dict(target=key, reason=text(row.get("reason"), "explanation"),
+                                           evidence=[], source=self.source, basis="declaration"))
+                continue
             proof = self.evidence(row)
             self.resolve(key, "dismissed", proof)
             self.dismissed.append(dict(target=key, reason=text(row.get("reason"), "counterevidence"),
@@ -224,13 +234,11 @@ class Review:
 
 def compose(p, raw):
     config = budget.current(p)
-    if config and config["mode"] == "local" and raw is not None:
-        raise ValueError("Local mode is detector-only. Create a visual workspace for viewing receipts")
     if raw is not None and "peer" in raw:
         raise ValueError("Unexpected reviewer field: peer")
     review = Review(p, raw if raw is not None else {})
     if raw is not None:
-        review.read()
+        review.read(local_only=bool(config and config["mode"] == "local"))
     speech_only = config and config["mode"] == "speech"
     if speech_only and (review.seen or {"visual_semantics", "audio_visual_events"} & set(review.checked)):
         raise ValueError("Speech mode excludes pictures. Start a visual review to check visuals")
@@ -398,6 +406,10 @@ def viewed_pages(keys, pages):
 
 
 def decisions(p, data, args):
+    local_only = budget.current(p)["mode"] == "local"
+    if local_only and (not args.events or args.measured or args.evidence
+                       or any(action != "dismiss" for action, _, _ in args.events)):
+        raise ValueError("For an intentional hold use --source human --dismiss ID REASON")
     if args.measured and (not args.events or args.seen or args.heard or args.checked
                           or args.approve or args.evidence):
         raise ValueError("Use --measured with --fix or --decide, separately from media or approval")
@@ -409,7 +421,11 @@ def decisions(p, data, args):
             if not re.fullmatch(r"[1-9][0-9]*(,[1-9][0-9]*)*", ids):
                 raise ValueError("Use event numbers such as 1 or 1,2")
             targets = ["probe:"+n for n in ids.split(",")]
-            if args.measured:
+            if local_only:
+                for key in targets:
+                    data.setdefault("dismissed", []).append(dict(target=key, reason=why,
+                                                                 probe_sha256=p.probe_hash))
+            elif args.measured:
                 data.setdefault("measurements", []).append(dict(
                     targets=targets, action=action, reason=why, probe_sha256=p.probe_hash))
             else:
@@ -491,8 +507,8 @@ def record(args):
     else:
         p = Packet(root)
         cfg = budget.current(p)
-        if not cfg or cfg["mode"] == "local":
-            raise ValueError("Use a visual or speech review directory")
+        if not cfg:
+            raise ValueError("Use a review directory")
         digest = p.digest
         initial = template(digest)
     data = load_object(path) if path.exists() else initial

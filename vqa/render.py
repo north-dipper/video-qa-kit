@@ -93,6 +93,9 @@ def coverage_lead(data):
         return "Picture not reviewed" if data.get("lang") == "en" else "画面没审"
     c = data["coverage"]
     if data.get("usage", {}).get("mode") == "local":
+        if data.get("dismissed"):
+            return ("Technical checks only. No viewing logged. Holds excluded at the editor's request"
+                    if data.get("lang") == "en" else "只做了程序体检。未看画面，按使用者说明排除指定静止片段")
         return "Technical checks only" if data.get("lang") == "en" else "只做了程序体检"
     if "planned_full" not in c:
         return ""
@@ -141,6 +144,9 @@ def decision_summary(data):
         if data.get("lang") == "en":
             return "Audio and caption scan complete", "No open alerts in the checks performed."
         return "字幕与声音检查结束", "已查项目没有待处理的提示。"
+    if not data["findings"] and data.get("usage", {}).get("mode") == "local" and data.get("dismissed"):
+        return (("No open alerts", "Content still needs review.") if data.get("lang") == "en"
+                else ("没有待处理的提示", "画面内容与动作仍待检查。"))
     if data.get("lang") == "en":
         return english.summary(data)
     n = len(data["findings"])
@@ -334,6 +340,8 @@ def spoken_dismissals(data, en):
         if key in candidates:
             row = candidates[key]
             at = fmt(row["segment"][0])
+            if item.get("basis") == "declaration":
+                at += (" to " if en else " 至 ") + fmt(row["segment"][1])
             if en:
                 what = f"{english.LABELS.get(row['type'], row['type'])} at {at} seconds"
             else:

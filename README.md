@@ -1,6 +1,6 @@
 # Video QA Kit
 
-[简体中文](README.zh-CN.md) · [Download the 0.5.0 sample](https://github.com/north-dipper/video-qa-kit/releases/download/v0.5.0/video-qa-kit-0.5.0.zip) · [Install](#install-and-try-it) · [PyPI](https://pypi.org/project/video-qa-kit/)
+[简体中文](README.zh-CN.md) · [Download the 0.5.1 sample](https://github.com/north-dipper/video-qa-kit/releases/download/v0.5.1/video-qa-kit-0.5.1.zip) · [Install](#install-and-try-it) · [PyPI](https://pypi.org/project/video-qa-kit/)
 
 Locate flashes, black frames and sound dropouts in a local video. With an optional speech model, check external captions against the narration. Start with the timestamps and inspect the evidence you need.
 
@@ -25,11 +25,11 @@ To preview a report without installing, extract the sample above and open `examp
 Use a Python 3.10+ virtual environment. The extra supplies FFmpeg on supported systems. If you already have FFmpeg 6+ with libx264, omit `[ffmpeg]`.
 
 ```sh
-python -m pip install "video-qa-kit[ffmpeg]==0.5.0"
+python -m pip install "video-qa-kit[ffmpeg]==0.5.1"
 vqa demo --lang en
 ```
 
-Open `demo/report.html` for a one-frame flash at 2 seconds and missing waves from 2.6 to 3.4 seconds. Read `demo/comparison/brief.txt` to check the repairs. With uv, run `uvx --from "video-qa-kit[ffmpeg]==0.5.0" vqa demo --lang en` in a writable folder. Omit `--lang en` for Chinese. To install from a source checkout, use `python -m pip install ".[ffmpeg]"` in its root.
+Open `demo/report.html` for a one-frame flash at 2 seconds and missing waves from 2.6 to 3.4 seconds. Read `demo/comparison/brief.txt` to check the repairs. With uv, run `uvx --from "video-qa-kit[ffmpeg]==0.5.1" vqa demo --lang en` in a writable folder. Omit `--lang en` for Chinese. To install from a source checkout, use `python -m pip install ".[ffmpeg]"` in its root.
 
 ## Check your own video
 
@@ -42,6 +42,18 @@ vqa review cut-v3.mp4 --mode local --lang en
 ```
 
 For other names, use `vqa diff old.mp4 new.mp4 --lang en`. It looks for `old.mp4.vqa`. For a separate review use `review` with a fresh `--out DIR`. Comparisons align by playback time. Check reordered shots separately. A comparison cannot approve a whole film.
+
+### Intentional end cards
+
+After a local scan, check the interval and ID in `cut.mp4.vqa/report.md`. If the planned hold is `probe:2`, record it before checking the next cut.
+
+```sh
+vqa record "cut.mp4.vqa" --source human --dismiss 2 "Intentional end card"
+```
+
+Read the updated `brief.txt`. Only that freeze or duplicate-frame alert is dismissed. If the same freeze starts at 2.5 seconds instead of 3 and ends at 4, the comparison flags 2.5 to 3 seconds. In a comparison use the exact row ID, for example `vqa record cut-v2.mp4.vqa --source human --issue new:1 --verdict dismissed --reason "Longer credits"`. Neither action counts as viewing or approval.
+
+## Other ways to check a cut
 
 - **Look at pictures.** Omit `--mode local` for labelled sheets. Short cuts that fit include every frame. Longer cuts get an overview and event frames. Log only what you inspected. A white flash can be intentional. A reviewer still needs to judge continuity, including changes in faces or movement.
 - **Check external captions and sound.** Use `vqa review cut.mp4 --mode speech --subtitles captions.srt --speech-language en --lang en` for a report without images. Add a script to check wording. Transcription and draft subtitle alignment require an [optional local model](docs/speech.md). Supply both sets of files to compare revisions.

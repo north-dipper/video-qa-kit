@@ -8,7 +8,7 @@ import numpy as np
 
 from . import audio, budget, compare, frames, mixes, probe, revision, sheets, speech
 from .media import decode, fingerprint
-from .issues import REPEATABLE, SOUND, issue_type
+from .issues import REPEATABLE, SOUND, STILLS, issue_type
 from .records import unique_object
 
 
@@ -187,18 +187,46 @@ def review(issues, comp, old, new):
         issue["max_block_delta"] = round(float(comp.scores[peak]), 3)
 
 
-def new_detections(old, new, comp):
+def added_hold_spans(row, windows, timeline):
+    """Subtract old holds from this one. Windows are ordered latest first."""
+    start, end = row["segment"]
+    def part(a, b):
+        # Timestamps are rounded to seven decimals in the detector report.
+        lo = max(row["frames"][0], int(timeline.times.searchsorted(a + 1e-7, side="right")) - 1)
+        hi = min(row["frames"][-1] + 1, int(timeline.times.searchsorted(b - 1e-7)))
+        return dict(row, segment=[a, b], frames=list(range(lo, hi)),
+                    reason=f"静止画面在这段新增了 {hi-lo} 帧。", reason_en=f"Hold extended by {hi-lo} frame(s) here.")
+
+    for a, b in reversed(windows):
+        if a >= end - 1e-7:
+            break
+        if a > start + 1e-7:
+            yield part(start, a)
+        start = max(start, b)
+        if start >= end - 1e-7:
+            return
+    yield part(start, end)
+
+
+def added_events(old, new):
     """Only carry detector events, never infer a new defect from a pixel delta."""
     prior = {}
     for row in sorted(old.findings, key=lambda f: f["segment"][0], reverse=True):
         prior.setdefault(row["type"], []).append(row["segment"])
-    result = []
     for row in sorted(new.findings, key=lambda f: f["segment"][0]):
         windows = prior.get(row["type"], [])
         while windows and windows[-1][1] <= row["segment"][0] + 1e-7:
             windows.pop()
         if windows and overlap(windows[-1], row["segment"]):
+            if row["type"] in STILLS:
+                yield from added_hold_spans(row, windows, new.t)
             continue
+        yield row
+
+
+def new_detections(old, new, comp):
+    result = []
+    for row in sorted(added_events(old, new), key=lambda f: f["segment"][0]):
         item = dict(row, points=[], evidence=[])
         if comp is not None and row["type"] not in SOUND:
             ns = row.get("neighbors", row["frames"])

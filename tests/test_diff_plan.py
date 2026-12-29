@@ -34,6 +34,102 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(p.returncode, 0 if ok else 1, p.stderr)
         return p
 
+    def test_intentional_tail_only_exempts_the_original_span(self):
+        ff = FFmpeg(os.getenv("FFMPEG", "ffmpeg"))
+        project = self.root / "closing card"
+        project.mkdir()
+        cuts = [project/f"v{i}.mp4" for i in range(1, 4)]
+        for dest, start in zip(cuts, (72, 60, 72)):
+            # Frame 20 repeats by mistake. The planned card is [3, 4).
+            lum = f"if(gte(N,{start}),175,if(eq(N,20),69,50+N))"
+            ff.run("-f","lavfi","-i",f"nullsrc=s=160x90:d=4:r=24,geq=lum='{lum}':cb=128:cr=128",
+                   "-c:v","libx264","-threads",1,"-qp",0,dest)
+        first, second, last = [p.with_suffix(".mp4.vqa") for p in cuts]
+        self.cli("review", cuts[0], "--mode", "local")
+        original = (first/"brief.txt").read_bytes()
+        self.cli("record", first, "--source", "human", "--dismiss", "2", "Closing card")
+        self.assertEqual((first/"history/brief-0001.txt").read_bytes(), original)
+        summary = (first/"brief.txt").read_text(encoding="utf-8")
+        self.assertIn("未看画面，按使用者说明", summary)
+        self.assertIn("3 至 4 秒", summary)
+        self.assertIn("0.8333", summary)
+        self.cli("report", first, "--lang", "en")
+        data = json.loads((first/"final/report.json").read_bytes())
+        self.assertEqual([r["frames"] for r in data["findings"]], [[20]])
+        self.assertEqual(data["dismissed"][0]["basis"], "declaration")
+        self.assertEqual(data["coverage"]["viewed"], 0)
+        self.assertIn("No viewing logged", (first/"brief.txt").read_text(encoding="utf-8"))
+        self.cli("review", cuts[1], "--mode", "local")
+        data = json.loads((second/"diff.json").read_bytes())
+        old, = data["findings"]
+        self.assertEqual((old["frames"], old["status"]), ([20], "present"))
+        extra, = data["new_findings"]
+        self.assertEqual(extra["segment"], [2.5, 3])
+        self.assertEqual(extra["frames"], list(range(60,72)))
+        self.assertTrue(extra["points"])
+        self.assertTrue(all(60 <= p["new_frame"] < 72 for p in extra["points"]))
+        self.cli("review", cuts[2], "--mode", "local")
+        data = json.loads((last/"diff.json").read_bytes())
+        self.assertEqual([r["status"] for r in data["findings"]], ["present", "fixed"])
+        self.assertFalse(data["new_findings"])
+
+        # A different editorial choice in cut two, recorded directly on the diff.
+        note = ["--issue","new:1","--verdict","dismissed","--reason","Longer credits"]
+        self.cli("record", second, "--source", "ai:test", *note, ok=False)
+        self.cli("record", second, "--source", "human", *note, "--heard", "source", ok=False)
+        self.cli("record", second, "--source", "human", *note)
+        self.assertIn("按使用者说明", (second/"brief.txt").read_text(encoding="utf-8"))
+        self.cli("report", second, "--lang", "en")
+        self.assertIn("no viewing logged", (second/"brief.txt").read_text(encoding="utf-8"))
+        kept, = json.loads((second/"final/issues.json").read_bytes())["issues"]
+        self.assertEqual(kept["frames"], [20])
+        self.cli("record", second, "--issue", "issue:1", "--verdict", "dismissed",
+                 "--reason", "Intentional step", ok=True)
+        self.cli("diff", cuts[1], cuts[2], "--issues", second, "--out", project/"again")
+        self.assertFalse(json.loads((project/"again/issues.json").read_bytes())["issues"])
+
+    def test_local_explanation_cannot_claim_a_review_or_hide_other_alerts(self):
+        w = self.root/"local-hold"
+        self.cli("review", self.flash, "--mode", "local", "--out", w)
+        items = json.loads((w/"report.json").read_bytes())["findings"]
+        ids = {r["type"]:r["id"].split(":")[1] for r in items}
+        hold, flash = ids["freeze"], ids["flash_frame"]
+        before = (w/"brief.txt").read_bytes()
+        dismiss = ["--dismiss", hold, "Intentional"]
+        for bad in (["--source","engineering",*dismiss], ["--source","ai:test",*dismiss],
+                    [*dismiss,"--approve"], [*dismiss,"--checked","visual_semantics"],
+                    [*dismiss,"--seen","probe/frame-00000014.png"], ["--dismiss",hold," "],
+                    [*dismiss,"--dismiss",flash,"Other"], [*dismiss,*dismiss],
+                    ["--fix",hold,"Wrong mode"], [*dismiss,"--measured"]):
+            self.cli("record", w, "--source", "human", *bad, ok=False)
+            self.assertFalse((w/"review.json").exists())
+            self.assertEqual((w/"brief.txt").read_bytes(), before)
+        self.cli("record", w, "--source", "human", *dismiss)
+        self.cli("record", w, *dismiss, ok=False)
+        receipt = json.loads((w/"review.json").read_bytes())
+        receipt["approve"] = True
+        forged = self.root/"bad-approval.json"
+        forged.write_text(json.dumps(receipt),encoding="utf-8")
+        self.cli("report", w, "--review", forged, ok=False)
+        scan = w/"probe/findings.json"
+        scan.write_bytes(scan.read_bytes()+b" ")
+        self.cli("report", w, ok=False)
+
+    def test_split_holds_preserve_only_uncovered_frames(self):
+        from types import SimpleNamespace
+        import numpy as np
+        from vqa.diff import added_events
+        def event(start, end):
+            return dict(type="freeze", segment=[start/24, end/24], frames=list(range(start,end)))
+        def cut(*pairs):
+            return SimpleNamespace(t=SimpleNamespace(times=np.arange(120)/24),
+                                   findings=[event(a,b) for a,b in pairs])
+        old = cut((1,30),(50,90))
+        added = list(added_events(old, cut((0,91))))
+        self.assertEqual([r["frames"] for r in added], [[0],list(range(30,50)),[90]])
+        self.assertEqual(list(added_events(old,cut((2,28),(50,90)))), [])
+        self.assertEqual(list(added_events(old,cut((90,120)))), [event(90,120)])
+
     def test_numbered_cuts_use_live_records_and_keep_history(self):
         project = self.root / "numbered"
         project.mkdir()

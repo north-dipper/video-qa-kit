@@ -17,7 +17,7 @@ Read `text-check/brief.txt` first. The script is optional. SRT alone checks cue 
 Install in a virtual environment with Python 3.10 or newer. The optional FFmpeg extra can be omitted when a working FFmpeg binary is already available. Download weights once on a connected machine or bring a local copy. The following example uses the [multilingual small model](https://huggingface.co/Systran/faster-whisper-small) at a fixed revision.
 
 ```sh
-python -m pip install "video-qa-kit[speech,ffmpeg]==0.5.0"
+python -m pip install "video-qa-kit[speech,ffmpeg]==0.5.1"
 python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-small', revision='536b0662742c02347bc0e980a01041f333bce120', local_dir='speech-model', allow_patterns=['config.json','model.bin','tokenizer.json','vocabulary.txt'])"
 ```
 
@@ -36,7 +36,7 @@ Optionally add `--stems voice.wav background.wav`. Use synchronized stems coveri
 
 ## Work without pictures
 
-Use `review --mode speech` for an audio and external-caption assignment. It reads video timestamps, generates no images, and skips the visual checks. A sound check cannot approve the whole cut. Read `brief.txt` for scope, then `report.md` for the full normalized transcript, measurements, excerpts and probe IDs. A full review with the same inputs also supports measurement receipts. The detector-only `local` mode does not accept receipts.
+Use `review --mode speech` for an audio and external-caption assignment. It reads video timestamps, generates no images, and skips the visual checks. A sound check cannot approve the whole cut. Read `brief.txt` for scope, then `report.md` for the full normalized transcript, measurements, excerpts and probe IDs. A full review with the same inputs also supports measurement receipts. `local` mode accepts human explanations for intentional holds only. Use speech mode to record caption or narration decisions.
 
 ```sh
 vqa review cut.mp4 --mode speech --script script.txt --subtitles captions.srt --speech-model speech-model --speech-language en --lang en --stems voice.wav music.wav --out dialogue

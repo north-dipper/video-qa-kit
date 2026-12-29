@@ -4,6 +4,7 @@ import shutil
 
 from . import budget, diff_report, english, probe, speech
 from .media import fingerprint, write_json
+from .issues import STILLS, check_local_receipt
 from .records import array, load_object, local, numbers, require_hash, seconds, strings, text
 
 MEDIA = re.compile(r"(?:pair-\d{8,}-\d{8,}|pairs-\d{4,})\.png|(?:old|new)-(?:issue|audio_change|audio_candidate|mix_change)-\d{4,}\.wav")
@@ -238,8 +239,9 @@ def load(root, receipt, *, recording=False):
     cfg = budget.check_config(data["viewing"])
     if receipt is None:
         return data
-    if cfg["mode"] == "local":
-        raise ValueError("Local mode is detector-only. Use a guided diff for viewing receipts")
+    local_only = cfg["mode"] == "local"
+    if local_only:
+        check_local_receipt(receipt, receipt.get("decisions"))
     require_hash(receipt, fingerprint(path), "Comparison review")
     author = source_name(receipt)
     seen, heard = labels(receipt, "seen"), labels(receipt, "heard")
@@ -264,6 +266,9 @@ def load(root, receipt, *, recording=False):
     viewed = set(seen + heard)
     available = dict(rows(data))
     for decision in array(receipt["decisions"], "decisions"):
+        if local_only and (decision.get("basis") or decision.get("evidence")
+                           or decision.get("verdict") != "dismissed"):
+            raise ValueError("Use --issue ID --verdict dismissed --reason TEXT for a planned hold")
         if decision.get("basis") == "measurement":
             keys = strings(decision["issues"], "comparison IDs")
             if len(set(keys)) != len(keys) or not set(keys) <= available.keys() or decision.get("evidence"):
@@ -280,7 +285,11 @@ def load(root, receipt, *, recording=False):
         if missing:
             raise ValueError(f"Register evidence for {key} in --seen or --heard before citing: " +
                              ", ".join(missing))
-        if not covers(row, proof, extras, key):
+        if local_only:
+            if row["type"] not in STILLS or row["status"] not in ("pending", "present"):
+                raise ValueError("Only an open freeze or duplicate-frame detection can be explained")
+            row["basis"] = "declaration"
+        elif not covers(row, proof, extras, key):
             raise ValueError(f"Log and cite all comparison points for {key} using matching frame sheets or these files: " +
                              (", ".join(row["evidence"]) or "no matching evidence, inspect the cuts separately"))
         verdict = decision["verdict"]

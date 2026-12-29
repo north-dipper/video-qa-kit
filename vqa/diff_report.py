@@ -198,7 +198,10 @@ def decision(row, en):
     if "automatic" in row:
         auto = row["automatic"]["status"]
         who = plain(row["source"])
-        if row.get("basis") == "measurement":
+        if row.get("basis") == "declaration":
+            lines.append(f"Editor explanation, no viewing logged. {plain(row['verdict'])}" if en else
+                         f"未看画面，按使用者说明排除。{plain(row['verdict'])}")
+        elif row.get("basis") == "measurement":
             group = row["measurement_group"]
             note = plain(row["verdict"]) if row["id"] == group else (
                 f"See {group}." if en else f"理由见 {group}。")
@@ -289,6 +292,8 @@ def brief(data, handoff):
                                                   if row.get("reported_by") else "Detector")
             if group:
                 source = "Measurement only"
+            if row.get("basis") == "declaration":
+                source = "Editor explanation, no viewing logged"
             name = LABELS.get(kind, kind.replace("_", " "))
             when = f"Samples starting at {start}" if "intervals" in row else f"{start} to {end}"
             line = f"{when} seconds. {name.capitalize()}. {source} — {status}. {note}"
@@ -297,6 +302,8 @@ def brief(data, handoff):
                                                  if row.get("reported_by") else "程序检测")
             if group:
                 source = "依据测量复核"
+            if row.get("basis") == "declaration":
+                source = "未看画面，按使用者说明"
             name = NAMES.get(kind, kind)
             when = f"从 {start} 秒起的离散取样" if "intervals" in row else f"{start} 至 {end} 秒"
             line = f"{when}，{name}。{source}，{STATUS[status]}。{note}"
