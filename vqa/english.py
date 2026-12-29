@@ -74,21 +74,14 @@ def levels(data):
 
 def coverage(data):
     lines = []
-    u, c = data.get("usage"), data["coverage"]
-    if u and u["mode"] == "local":
-        lines.append("Technical scan only. No images queued for an assistant.")
-    elif u and u["mode"] != "speech":
-        p = u["primary"]
-        lines.append(f"{u['mode'].capitalize()} review. {p['images']} of {p['limit']} images logged, {p['left']} left.")
-        if u["over"]:
-            lines.append(f"Over budget by {u['over']} images.")
-    if c["planned"] is not None:
-        lines.append(f"Selected {c['planned']} frames, exported {c['exported']}.")
+    c = data["coverage"]
     if "reviewer" in data:
         actor = data["reviewer"]
-        if not u or u["mode"] != "speech":
-            lines.append(f"Viewed {c['images']} images covering {c['viewed']} distinct frames "
-                         f"({c['full_frames']} full, {c['crop_only']} crop only, {c['additional_viewed']} outside plan).")
+        if c["images"]:
+            note = f"Viewed {c['images']} images covering {c['full_frames']} full frames"
+            if c["crop_only"]:
+                note += f" and {c['crop_only']} cropped frames"
+            lines.append(note + ".")
         if c["clips"]:
             lines.append(f"Viewed {c['clips']} clips, excluded from frame counts.")
         if data["video"]["has_audio"]:
@@ -96,7 +89,10 @@ def coverage(data):
                          f"Audio excerpts reviewed: {len(actor['heard'])}.")
         lines.extend(actor["scope_notes"])
     else:
-        lines.append("No viewing or listening receipts.")
+        if data.get("overview"):
+            lines.append(f"{len(data['overview'])} sheets available with {c['exported']} frames.")
+        if data["video"]["has_audio"]:
+            lines.append("No listening logged.")
     return lines + levels(data)
 
 

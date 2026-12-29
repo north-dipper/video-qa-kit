@@ -4,7 +4,6 @@ from itertools import zip_longest
 from .records import ranges, strings
 
 MODES = ("local", "visual", "speech")
-NAMES = dict(local="纯程序", visual="看画面", speech="字幕与声音")
 MAX_IMAGES = 9
 
 
@@ -42,22 +41,26 @@ def pictures(p, data):
     return [k for k in keys if k.endswith(".png")]
 
 
-def meter(p, keys, maximum):
-    pixels = sum(p.assets[k]["size"][0] * p.assets[k]["size"][1] for k in keys)
-    return dict(limit=maximum, images=len(keys), pixels=pixels,
-                left=max(0, maximum-len(keys)), over=max(0, len(keys)-maximum))
-
-
 def usage(p, config, data):
-    total = meter(p, pictures(p, data), config["primary"])
-    return dict(mode=config["mode"], primary=total, **total)
+    keys = pictures(p, data)
+    pixels = sum(p.assets[k]["size"][0] * p.assets[k]["size"][1] for k in keys)
+    return dict(mode=config["mode"], images=len(keys), pixels=pixels)
 
 
 def progress(p, full):
     planned = p.selections["first"]
-    missing = planned - full
-    return dict(planned=len(planned), planned_full=len(planned)-len(missing),
-                missing_full_ranges=ranges(missing), complete=bool(planned) and not missing)
+    # Walk the observed ranges without materializing every frame of a long movie.
+    gaps = []
+    start = 0
+    for a, b in ranges(full):
+        if start < a:
+            gaps.append([start, a-1])
+        start = b+1
+    if start < p.count:
+        gaps.append([start, p.count-1])
+    return dict(planned=len(planned), planned_full=len(planned & full),
+                sample_complete=bool(planned) and planned <= full,
+                missing_full_ranges=gaps, complete=not gaps)
 
 
 def rotate(groups):

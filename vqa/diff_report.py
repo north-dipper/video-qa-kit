@@ -356,8 +356,6 @@ def brief(data, handoff):
         m = len(data["reviewer"]["heard"])
         lines.append(f"Reviewed {counted(n, 'image')} and {counted(m, 'audio excerpt')}." if en else
                      f"复核记录包括 {n} 张图和 {m} 段声音。")
-        if n > data["viewing"]["primary"]:
-            lines.append("Image allowance exceeded." if en else "已超过本次看图上限。")
     lines.append("This comparison does not approve delivery." if en else "本次对照只核对修改情况，未作整片交付判断。")
     return "\n\n".join(sentence(line, en) for line in lines)+"\n"
 

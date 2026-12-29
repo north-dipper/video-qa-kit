@@ -90,12 +90,33 @@ class BudgetTests(unittest.TestCase):
         cli("record",work,"--approve",code=1)
         cli("report",work,"--require-ready",code=3)
         self.assertIn("抽查",(work/"final/brief.txt").read_text().splitlines()[0])
-        self.assertEqual(get(work/"final/report.json")["coverage"]["full_frames"],90)
+        coverage = get(work/"final/report.json")["coverage"]
+        self.assertEqual(coverage["full_frames"],90)
+        self.assertTrue(coverage["sample_complete"])
+        self.assertFalse(coverage["complete"])
+        missing = {n for a,b in coverage["missing_full_ranges"] for n in range(a,b+1)}
+        viewed = {n for a,b in coverage["full_frame_ranges"] for n in range(a,b+1)}
+        self.assertEqual(missing,set(range(168))-viewed)
+        self.assertEqual(len(missing),78)
         cli("frames",movie,"--sheet",4,"--no-stills","--out",work/"extra/all")
         more = get(work/"extra/all/index.json")
         cli("record",work,"--seen",*["extra/all/"+r["file"] for r in more["sheets"]],"--approve")
         cli("report",work,"--require-ready")
-        self.assertEqual(get(work/"final-2/report.json")["coverage"]["full_frames"],168)
+        checked = get(work/"final-2/report.json")["coverage"]
+        self.assertEqual(checked["full_frames"],168)
+        self.assertTrue(checked["complete"])
+        self.assertEqual(checked["missing_full_ranges"],[])
+
+    def test_summary_reports_actual_sheets_without_suggesting_more_remain(self):
+        w = self.take("visual")
+        self.assertIn("6 张拼图",(w/"brief.txt").read_text(encoding="utf-8"))
+        cli("record",w,"--source","engineering","--seen","1-6","--checked","visual_semantics")
+        for lang, word, misleading in (("zh","覆盖 96 帧完整画面","剩余"),("en","96 full frames","left.")):
+            cli("report",w,"--lang",lang,"--out",w/lang)
+            for name in ("brief.txt","report.html","report.md"):
+                content = (w/lang/name).read_text(encoding="utf-8")
+                self.assertNotIn(misleading,content)
+                self.assertIn(word,content)
 
     def test_receipts_bind_the_selection_and_the_source(self):
         w = self.take("visual")

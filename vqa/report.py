@@ -518,6 +518,4 @@ def run(ff, args, out):
             raise ValueError("A comparison cannot approve delivery. Use --require-ready on a single-cut review")
         return revision.export(args.work, out, review, args.lang)
     data = export(args.work, out, review, args.lang)
-    count = len({row.get("measurement_group", i) for i,row in enumerate(data["findings"])})
-    print(f"{data['decision']}: {count} findings. Open report.html.")
     return 3 if args.require_ready and data["decision"] != "ready" else 0

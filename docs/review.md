@@ -37,7 +37,7 @@ vqa report cut.mp4.vqa
 
 ## 交付
 
-只要还有整幅帧没看，简报开头就会说明范围。所有抽样图都看完也可能只看了片子的一部分。裁切图、慢放片段不能代替逐帧整幅记录。可用 `vqa frames cut.mp4 --sheet 4 --no-stills --out cut.mp4.vqa/extra/all` 取全部原片帧，按实际查看的拼图路径登记。长片可能占用大量空间。
+只要还有整幅帧没看，简报开头就会说明范围。所有抽样图都看完也可能只看了片子的一部分。读程序结果时，`coverage.sample_complete` 表示样本已看完，`coverage.complete` 表示所有原片帧都看过整幅。交付仍以 `decision` 为准。裁切图、慢放片段不能代替逐帧整幅记录。可用 `vqa frames cut.mp4 --sheet 4 --no-stills --out cut.mp4.vqa/extra/all` 取全部原片帧，按实际查看的拼图路径登记。长片可能占用大量空间。
 
 只有明确要求把关交付，原片整幅帧全部看过、内容核过、疑点处理完才用 `--checked visual_semantics --approve`。有声片还要听完原声并核过音画，填 `--heard source --checked visual_semantics audio_visual_events --approve`。在已登记的单片目录运行 `vqa report cut.mp4.vqa --require-ready`，保存报告后，获准交付返回 0，仍待复核返回 3。技术体检、声音专项和两版对照都不能批准整片。
 

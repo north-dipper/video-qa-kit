@@ -6,7 +6,6 @@ import re
 from urllib.parse import quote
 
 from . import english, narration, speech
-from .budget import NAMES
 from .probe import LABELS, luma
 from .records import ranges
 
@@ -105,7 +104,7 @@ def coverage_lead(data):
                 f"全片 {total} 帧，还没有整幅画面的观看记录")
     if full == total:
         return ""
-    if c["complete"]:
+    if c["sample_complete"]:
         return (f"Sample review. Viewed {full} of {total} source frames in full" if en else
                 f"本次是抽查，全片 {total} 帧，已看整幅 {full} 帧")
     if planned == total:
@@ -182,32 +181,25 @@ def coverage(data):
         return english.coverage(data) + loudness_note(data.get("audio", {}), True)
     c, v = data["coverage"], data["video"]
     lines = []
-    if "usage" in data:
-        usage = data["usage"]
-        if usage["mode"] == "local":
-            lines.append("纯程序体检，没有安排 AI 看图。")
-        elif usage["mode"] != "speech":
-            lines.append(f"{NAMES[usage['mode']]}审片。初审看图上限 {usage['primary']['limit']} 张，"
-                         f"已记 {usage['primary']['images']} 张，剩余 {usage['primary']['left']} 张。")
-            if usage["over"]:
-                lines.append(f"看图记录超出分配名额 {usage['over']} 张。已保留全部记录。")
-    if c["planned"] is not None:
-        lines.append(f"选出 {c['planned']} 帧，已导出 {c['exported']} 帧。")
     if "reviewer" in data:
         actor = data["reviewer"]
         listened = ("记录了全片试听" if "source" in actor["heard"] else
                     f"试听 {len(actor['heard'])} 个选段" if actor["heard"] else "没有试听记录")
-        if data.get("usage", {}).get("mode") != "speech":
-            lines.append(f"初审看过 {c['images']} 张图，涉及 {c['viewed']} 个不同帧号。"
-                         f"其中 {c['full_frames']} 帧看过整幅，{c['crop_only']} 帧只看过局部。"
-                         f"采样之外补看了 {c['additional_viewed']} 帧。")
+        if c["images"]:
+            note = f"已看 {c['images']} 张图，覆盖 {c['full_frames']} 帧完整画面"
+            if c["crop_only"]:
+                note += f"，另有 {c['crop_only']} 帧只看了局部"
+            lines.append(note + "。")
         if c["clips"]:
             lines.append(f"另看了 {c['clips']} 段视频，未将慢放折算为逐帧观看。")
         if v["has_audio"]:
             lines.append(listened + "。")
         lines.extend(actor["scope_notes"])
     else:
-        lines.append("尚无审片人的观看或试听记录。")
+        if data.get("overview"):
+            lines.append(f"已备好 {len(data['overview'])} 张拼图，包含 {c['exported']} 帧。")
+        if v["has_audio"]:
+            lines.append("没有试听记录。")
     if not v["has_audio"]:
         lines.append("片源没有音轨。")
     elif "audio" in data:
@@ -461,13 +453,11 @@ def brief(data):
         lines.append("No caption, narration or stem comparison." if en else "未核对外挂字幕、旁白和混音分轨。")
     if data.get("usage", {}).get("mode") == "speech":
         missing = [k for k in missing if k != "visual_semantics"]
-    for k in missing:
-        if k in data.get("reviewer", {}).get("unchecked", []):
-            lines.append(clean(check_name(k, en)))
-            continue
-        absent = checks(dict(data, unchecked=[k]), "unchecked")
-        if absent not in ("无记录", "None"):
-            lines.append("Not verified — " + absent if en else "未核对" + absent)
+    own = data.get("reviewer", {}).get("unchecked", [])
+    absent = checks(dict(data, unchecked=[k for k in missing if k not in own]), "unchecked")
+    if absent not in ("无记录", "None"):
+        lines.append("Not verified — " + absent if en else "未核对" + absent)
+    lines.extend(clean(check_name(k, en)) for k in own if k in missing)
     lines.extend(coverage(data))
     return "\n\n".join(sentence(line, en) for line in lines)+"\n"
 
