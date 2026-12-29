@@ -2,11 +2,11 @@
 
 [简体中文](README.zh-CN.md) · [Download a sample report](https://github.com/north-dipper/video-qa-kit/releases/download/v0.4.0/video-qa-kit-0.4.0.zip) · [Install](#install-and-try-it)
 
-Find the second a video flashes white, cuts to black or loses sound. After an edit, see which issues cleared and where to look for new changes.
+Locate flashes, black frames and sound dropouts in a local video. With an optional speech model, check external captions against the narration. Start with the timestamps and inspect the evidence you need.
 
 **With an AI assistant** that can run commands, open the video folder, share the [review skill](skill/SKILL.md) and paste this request.
 
-> Use Video QA Kit to check the first cut and compare the revision. Tell me which seconds to replay, why, what was fixed and what you didn't see or hear. Leave the originals untouched.
+> Check my video with Video QA Kit. Tell me which seconds to replay, why and what you didn't see or hear. If there's a revision, recheck earlier issues. Leave the originals untouched.
 
 **On your own**, run one command after installation. Replace the filename with yours.
 
@@ -14,7 +14,7 @@ Find the second a video flashes white, cuts to black or loses sound. After an ed
 vqa review "cut.mp4" --mode local --lang en
 ```
 
-Open `cut.mp4.vqa/report.html` beside the video for timestamps, frames and audio clips. Start with `brief.txt` for a short screen-reader summary. The CLI checks files locally without a model or API key.
+Open `cut.mp4.vqa/report.html` beside the video for timestamps, frames and audio clips. Start with `brief.txt` for a screen-reader summary that updates when you record a decision. The CLI checks files locally without a model or API key.
 
 ![The sailboat is visible in frames 47 and 49. Frame 48 is white.](docs/flash-example.png)
 
@@ -50,6 +50,8 @@ For other names, use `vqa diff old.mp4 new.mp4 --lang en`. It looks for `old.mp4
 [Review guide in Chinese](docs/review.md) · [Revision details](docs/diff-plan.md) · [Testing](docs/testing.md) · [Changelog](CHANGELOG.md)
 
 ## What we have tested
+
+**Revisions.** Two independent assistants using the same model checked three edits of one synthetic clip. Both found the flash, the blackout and both repairs. The assistant using an early 0.5.0 candidate took 157 seconds and opened 24 images. The one using FFmpeg and its own scripts took 292 seconds, opened 17 images and listed more loop boundaries. We then grouped comparison images. This single trial cannot predict time or usage savings on other work.
 
 **Technical faults.** In a [controlled test](cases/README.md), we made eight variants of one clip. Version 0.2.0 flagged the intended defect in each variant and returned no findings on the clean control. We tested a flash, black frames, a duplicate, a drop, a freeze, clipping, silence and an 80 ms audio delay. The delay check used a time-aligned reference mix. A deliberate fade or hold can still trigger a finding on a real edit.
 

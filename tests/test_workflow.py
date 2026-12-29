@@ -295,7 +295,12 @@ class Workflow(unittest.TestCase):
 
     def test_record_uses_event_frames_and_cannot_invent_views(self):
         folder = self.work
+        initial = (folder/"brief.txt").read_bytes()
         self.cli("record",folder,"--source","human","--seen","1")
+        brief = folder/"brief.txt"
+        partial = brief.read_bytes()
+        self.assertNotEqual(partial,initial)
+        self.assertEqual((folder/"history/brief-0001.txt").read_bytes(),initial)
         receipt = folder/"review.json"
         old = receipt.read_bytes()
         decision = ["--fix","1","Interrupted motion"]
@@ -304,9 +309,15 @@ class Workflow(unittest.TestCase):
                         ["--seen","2","--fix","1","ok","--dismiss","1","conflict"]):
             self.cli("record", folder, *invalid, code=1)
             self.assertEqual(receipt.read_bytes(), old)
+            self.assertEqual(brief.read_bytes(),partial)
         self.cli("record", folder, "--seen","2", *decision)
+        live = brief.read_bytes()
+        self.assertIn(b"Interrupted motion",live)
+        self.assertEqual((folder/"history/brief-0002.txt").read_bytes(),partial)
         self.cli("record", folder, *decision, code=1)
         self.cli("report", folder, "--require-ready", code=3)
+        self.assertEqual(live,(folder/"final/brief.txt").read_bytes())
+        self.assertEqual(len(list((folder/"history").iterdir())),2)
         result = read(folder/"final/report.json")
         self.assertEqual(result["decision"], "fix")
         self.assertEqual(result["findings"][0]["frames"], [30])
@@ -314,12 +325,54 @@ class Workflow(unittest.TestCase):
         self.assertEqual(result["findings"][0]["priority"], "high")
         self.assertIn("visual_semantics", result["unchecked"])
 
+    def test_report_keeps_live_brief_and_does_not_promote_an_alternate_receipt(self):
+        w = self.work
+        original = (w/"brief.txt").read_bytes()
+        write(w/"review.json",self.review_item())
+        self.cli("report",w,"--out",w/"copy")
+        updated = (w/"brief.txt").read_bytes()
+        self.assertEqual(updated,(w/"copy/brief.txt").read_bytes())
+        self.assertNotEqual(updated,original)
+        self.assertEqual((w/"history/brief-0001.txt").read_bytes(),original)
+        self.cli("report",w,"--lang","en")
+        translated = (w/"brief.txt").read_bytes()
+        self.assertEqual(translated,(w/"final/brief.txt").read_bytes())
+        self.assertEqual((w/"history/brief-0002.txt").read_bytes(),updated)
+        write(w/"other.json",dict(self.template,source="human"))
+        self.cli("report",w,"--review",w/"other.json")
+        self.assertNotEqual((w/"final-2/brief.txt").read_bytes(),translated)
+        self.assertEqual((w/"brief.txt").read_bytes(),translated)
+        self.assertEqual((w/"copy/brief.txt").read_bytes(),updated)
+
+    def test_brief_failure_keeps_existing_receipt_and_original_history(self):
+        w = self.work
+        self.cli("record",w,"--source","human","--seen","1")
+        previous = (w/"review.json").read_bytes()
+        brief = (w/"brief.txt").read_bytes()
+        (w/"history").rename(w/"old-history")
+        (w/"history").write_bytes(b"personal file")
+        self.cli("record",w,"--seen","2","--fix","1","flash",code=1)
+        self.assertEqual((w/"history").read_bytes(),b"personal file")
+        self.assertEqual((w/"review.json").read_bytes(),previous)
+        self.assertEqual((w/"brief.txt").read_bytes(),brief)
+        self.assertFalse((w/".vqa-writing").exists())
+
+    def test_viewing_every_frame_does_not_sign_off_motion(self):
+        w = self.work
+        self.cli("record",w,"--source","human","--seen","1-6","--fix","1","flash")
+        brief = (w/"brief.txt").read_text(encoding="utf-8")
+        self.assertIn("画面已看全，内容和动作尚未登记确认",brief)
+        self.assertNotIn("未核对画面内容和动作",brief)
+        self.cli("record",w,"--checked","visual_semantics")
+        self.assertNotIn("尚未登记确认",(w/"brief.txt").read_text(encoding="utf-8"))
+
     def test_record_audio_and_intentional_transition(self):
         folder = self.work/"sound"
         self.cli("review", self.sound, "--out", folder, "--lang", "en")
         audio = read(folder/"report.json")["findings"][0]["evidence"][0]
-        self.cli("record", folder, "--source", "human", "--heard", audio,
-                 "--fix", "1", "Unexpected gap")
+        run = self.cli("record", folder, "--source", "human", "--heard", audio,
+                       "--fix", "1", "Unexpected gap")
+        self.assertIn("Total: views 0, listens 1", run.stdout)
         self.cli("report", folder)
         out = read(folder/"final/report.json")
         self.assertEqual(out["lang"], "en")
@@ -360,11 +413,11 @@ class Workflow(unittest.TestCase):
         wrong = self.cli("record",w,*args,"--fix","2","wrong number",code=1)
         self.assertIn("Unknown event",wrong.stderr)
         self.assertFalse((w/"review.json").exists())
-        self.assertIn("Added this time: views 1", self.cli("record", w, *args).stdout)
+        self.assertIn("本次新增观看 1 项", self.cli("record", w, *args).stdout)
         again = self.cli("record", w, *args, "--type", "unexpected_insert", "--subject", "Color bars",
                          "--frames", 4, "--reason", "Test pattern", "--action", "fix", "--evidence", page)
-        self.assertIn("Added this time: views 0", again.stdout)
-        self.assertIn("Total: views 1", again.stdout)
+        self.assertIn("本次新增观看 0 项", again.stdout)
+        self.assertIn("累计观看 1 项", again.stdout)
         self.cli("diff", self.flash, self.clean, "--issues", w, "--out", w/"live")
         self.assertIn("unexpected_insert", [i["type"] for i in read(w/"live/diff.json")["findings"]])
 
@@ -391,7 +444,13 @@ class Workflow(unittest.TestCase):
         self.cli(*args,"1-5",code=1)
         self.assertFalse((w/"review.json").exists())
         self.cli(*args,"1-6")
+        live = (w/"brief.txt").read_text(encoding="utf-8")
+        self.assertIn("复核通过",live)
+        self.assertNotIn("待判断",live)
+        self.assertNotIn("旁白",live)
+        self.assertNotIn("分轨",live)
         self.cli("report", w, "--out", w/"approved", "--require-ready")
+        self.assertEqual(live,(w/"approved/brief.txt").read_text(encoding="utf-8"))
         self.assertTrue(read(w/"approved/report.json")["reviewer"]["approve"])
         self.cli("record", w, "--checked", "visual_semantics", code=1)
 

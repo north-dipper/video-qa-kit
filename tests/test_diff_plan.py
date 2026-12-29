@@ -148,6 +148,22 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(comparison["findings"][0]["status"], "fixed")
         fresh, = comparison["new_findings"]
         self.assertEqual(fresh["status"], "pending")
+        self.assertEqual([pt["new_frame"] for pt in fresh["points"]],list(range(43,49)))
+        sheet, = fresh["evidence"]
+        self.assertTrue(sheet.startswith("pairs-"))
+        self.assertEqual({p["file"] for p in fresh["points"]},{sheet})
+        self.assertEqual((a/"report.md").read_text(encoding="utf-8").count("]("+sheet+")"),1)
+        self.assertEqual(len(list(a.glob("*.png"))),2)
+        # Each old/new pair has two 360px panels. Inspect their centres,
+        # including one unaffected presentation on either side of the event.
+        def black_panels(path, side):
+            raw = subprocess.check_output([os.getenv("FFMPEG","ffmpeg"),"-v","error","-i",str(path),
+                                           "-frames:v","1","-pix_fmt","gray","-f","rawvideo","-"])
+            self.assertEqual(len(raw),1462*976)
+            return [i for i in range(8)
+                    if raw[(i//2*248+102)*1462+i%2*739+side*363+180]<16]
+        self.assertEqual(black_panels(a/sheet,0),[])
+        self.assertEqual(black_panels(a/sheet,1),[1,2,3,4,5,6])
         self.assertLessEqual(fresh["mean_luma_range"][1], 16)
         next_list = json.loads((a/"issues.json").read_bytes())
         self.assertEqual(next_list["sha256"], comparison["new"]["sha256"])
@@ -168,6 +184,13 @@ class ReviewTests(unittest.TestCase):
         # Verify all six points of the same
         # measurement from a single indexed sheet of the corrected cut.
         self.assertEqual(len(json.loads((b/"diff.json").read_bytes())["findings"][0]["points"]), 6)
+        only, = (p.name for p in b.glob("*.png"))
+        self.assertEqual(black_panels(b/only,0),[1,2,3,4,5,6])
+        self.assertEqual(black_panels(b/only,1),[])
+        self.assertEqual(json.loads((b/"queue.json").read_bytes())["next"][0]["path"],only)
+        self.assertEqual((b/"report.md").read_text(encoding="utf-8").count("]("+only+")"),1)
+        self.cli("report",b,"--out",b/"en","--lang","en")
+        self.assertEqual((b/"en/report.md").read_text(encoding="utf-8").count("]("+only+")"),1)
         extra = "extra/recheck/sheet-001.png"
         self.cli("frames", v3, "--frames", "42-49", "--sheet", 4, "--no-stills", "--out", b/"extra/recheck")
         self.cli("record", b, "--source", "ai:test", "--seen", extra, "--issue", "issue:1",
@@ -191,8 +214,12 @@ class ReviewTests(unittest.TestCase):
         proof = fresh["evidence"]
         args = ("--source", "human", "--issue", "new:1", "--reason", "Intentional blackout")
         self.cli("record", a, *args, "--verdict", "fixed", "--seen", *proof, "--evidence", *proof, ok=False)
-        self.cli("record", a, *args, "--verdict", "dismissed", "--seen", *proof, "--evidence", *proof)
+        self.cli("record", a, *args, "--verdict", "dismissed", "--seen", *proof)
+        latest = (a/"brief.txt").read_bytes()
+        self.assertIn(b"Intentional blackout",latest)
+        self.assertNotEqual(latest,(a/"final/brief.txt").read_bytes())
         run = self.cli("report", a)
+        self.assertEqual(latest,(a/"final-2/brief.txt").read_bytes())
         self.assertIn("final-2", run.stdout)
         self.assertEqual((a/"final/issues.json").read_bytes(), stale)
         self.assertEqual(json.loads((a/"final-2/issues.json").read_bytes())["issues"], [])

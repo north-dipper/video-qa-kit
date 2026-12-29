@@ -22,8 +22,8 @@ _MASKS = {k: (np.array(rows)[:, None] & (1 << np.arange(4, -1, -1))) != 0
           for k, rows in _DIGITS.items()}
 
 
-def stamp(canvas, frame, seconds):
-    canvas[:] = (18, 39, 53)
+def stamp(canvas, frame, seconds, background=(18, 39, 53)):
+    canvas[:] = background
     minutes, ms = divmod(round(abs(seconds) * 1000), 60000)
     sign = "-" if seconds < 0 else ""
     left, right = f"#{frame}", f"{sign}{minutes:02d}:{ms//1000:02d}.{ms%1000:03d}"
@@ -47,6 +47,39 @@ def png(path, picture):
     rows = b"".join(b"\0"+line.tobytes() for line in picture)
     path.write_bytes(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR", header)
                      + chunk(b"IDAT", zlib.compress(rows, 3))+chunk(b"IEND", b""))
+
+
+def pairs(ff, dest, rows, portrait):
+    """Each unit is an old/new pair. Labels sit outside the pictures."""
+    cols = 2 if len(rows) > 4 else 1
+    w, h = (290, 370) if portrait else ((360, 204) if cols == 2 else (512, 288))
+    bar, seam, gap = 28, 3, 16
+    width = 2*w + seam
+    height = h + bar
+    page = np.full(((height+gap)*math.ceil(len(rows)/cols)-gap,
+                    (width+gap)*cols-gap, 3), 8, np.uint8)
+    args, filters = [], []
+    for row in rows:
+        for path, _, _ in row:
+            i = len(filters)
+            args.extend(["-threads", 1, "-i", path])
+            filters.append(f"[{i}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                           f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24[t{i}]")
+    count = len(filters)
+    filters.append("".join(f"[t{i}]" for i in range(count)) + f"vstack=inputs={count}")
+    with ff.pipe(*args, "-filter_complex", ";".join(filters), "-frames:v", 1,
+                 "-threads", 1, "-f", "rawvideo", "-") as (proc, log):
+        for i, row in enumerate(rows):
+            y = i//cols * (height+gap)
+            for side, (_, n, time) in enumerate(row):
+                x = i%cols * (width+gap) + side*(w+seam)
+                block = proc.stdout.read(w*h*3)
+                if len(block) != w*h*3:
+                    ff.finish(proc, log)
+                    raise ValueError("Incomplete revision sheet")
+                page[y:y+h, x:x+w] = np.frombuffer(block, np.uint8).reshape(h,w,3)
+                stamp(page[y+h:y+height, x:x+w], n, time, (15, 65, 63) if side else (18, 39, 53))
+    png(dest, page)
 
 
 def read_tiles(ff, video, indices, crop, w, h):

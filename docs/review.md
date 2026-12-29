@@ -17,7 +17,7 @@ vqa record cut.mp4.vqa --source human --seen 1-3 --fix 1 "镜头中间闪白" --
 vqa report cut.mp4.vqa
 ```
 
-证据不足时保留提示，或用 `--decide 编号 理由` 登记待定。来源、看过的图和听过的音段会累积，后续登记不必重填。新导出的结论在 `final/brief.txt` 和 `final/report.html`，再次导出写到 `final-2`，依此类推。要[复查下一版](diff-plan.md)，直接给旧工作目录即可。
+证据不足时保留提示，或用 `--decide 编号 理由` 登记待定。来源、看过的图和听过的音段会累积，后续登记不必重填。登记成功就能读工作目录的 `brief.txt`，有变化时旧简报保存在 `history/`。要完整报告再运行 `vqa report`，依次导出到 `final/`、`final-2/` 等目录。根目录的网页和问题文件保留初审数据。用 `--review` 另看一份记录时不会替换当前简报。要[复查下一版](diff-plan.md)，直接给旧工作目录即可。
 
 ## 自己看到的问题
 
@@ -39,6 +39,6 @@ vqa report cut.mp4.vqa
 
 只要还有整幅帧没看，简报开头就会说明范围。所有抽样图都看完也可能只看了片子的一部分。读程序结果时，`coverage.sample_complete` 表示样本已看完，`coverage.complete` 表示所有原片帧都看过整幅。交付仍以 `decision` 为准。裁切图、慢放片段不能代替逐帧整幅记录。可用 `vqa frames cut.mp4 --sheet 4 --no-stills --out cut.mp4.vqa/extra/all` 取全部原片帧，按实际查看的拼图路径登记。长片可能占用大量空间。
 
-只有明确要求把关交付，原片整幅帧全部看过、内容核过、疑点处理完才用 `--checked visual_semantics --approve`。有声片还要听完原声并核过音画，填 `--heard source --checked visual_semantics audio_visual_events --approve`。在已登记的单片目录运行 `vqa report cut.mp4.vqa --require-ready`，保存报告后，获准交付返回 0，仍待复核返回 3。技术体检、声音专项和两版对照都不能批准整片。
+看完全片只说明有观看记录。核实内容和动作后再加 `--checked visual_semantics`。只有明确要求把关交付，原片整幅帧全部看过、内容核过、疑点处理完才用 `--checked visual_semantics --approve`。有声片还要听完原声并核过音画，填 `--heard source --checked visual_semantics audio_visual_events --approve`。在已登记的单片目录运行 `vqa report cut.mp4.vqa --require-ready`，保存报告后，获准交付返回 0，仍待复核返回 3。技术体检、声音专项和两版对照都不能批准整片。
 
 保留原片和工作目录一起复查。报告包含选帧、试听片段、字幕或听写文字，分享前挑出需要给对方的部分。

@@ -2,6 +2,9 @@
 
 ## 0.5.0 · Release candidate
 
+- Read the current decision in the same `brief.txt` after each record. Older briefs go into `history/`. Separate receipt exports keep the current brief intact.
+- Inspect a short run of changed frames in one old/new sheet with frame numbers and timestamps. Each decision still needs evidence for every selected position.
+
 - Run `vqa review cut.mp4` to see numbered events and one set of labelled sheets. Keep `--mode local` for technical checks and `--mode speech` for captions and sound without pictures. The old quick, standard, deep and pro settings have been removed.
 - Check consecutive cuts in one folder with the same command. Starting at `cut-v2.mp4`, the tool picks up the previous cut's actual decisions and carries open issues forward. For other names use `vqa diff old.mp4 new.mp4`. Add `--out DIR` to `review` for an independent scan.
 - Record several decisions at once with `--fix`, `--decide` or `--dismiss`. Enter only the sheets you opened and clips you heard. Measurements alone still never count as listening. Approval now requires full framing at every source frame, even if all sampled pictures were reviewed.

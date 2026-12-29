@@ -422,12 +422,67 @@ def decisions(p, data, args):
         observation(p, data, args)
 
 
+def receipt_hash(root):
+    path = local(root, "review.json")
+    return fingerprint(path) if path.exists() else None
+
+
+def update_latest(root, original, content, receipt=None):
+    """Keep one stable brief for listeners. Archive only distinct, successful changes."""
+    lock = root/".vqa-writing"
+    try:
+        lock.mkdir()
+    except FileExistsError:
+        raise ValueError("Another writer is updating this review. Retry after it finishes.") from None
+    try:
+        if receipt_hash(root) != original:
+            raise ValueError("Review changed while preparing the brief. Read it again")
+        path = local(root, "review.json")
+        brief = local(root, "brief.txt")
+        before = brief.read_bytes() if brief.exists() else None
+        with TemporaryDirectory(dir=root) as tmp:
+            staged = Path(tmp)/"brief.txt"
+            if before != content:
+                staged.write_bytes(content)
+                if before is not None:
+                    history = local(root, "history")
+                    history.mkdir(exist_ok=True)
+                    index = 1
+                    while True:
+                        saved = history/f"brief-{index:04d}.txt"
+                        try:
+                            with saved.open("xb") as file:
+                                file.write(before)
+                            break
+                        except FileExistsError:
+                            index += 1
+            if receipt is not None:
+                backup = Path(tmp)/"previous.json"
+                if original is not None:
+                    shutil.copyfile(path, backup)
+                dest = Path(tmp)/"review.json"
+                write_json(dest, receipt)
+                dest.replace(path)
+            if before != content:
+                try:
+                    staged.replace(brief)
+                except OSError:
+                    if receipt is not None:
+                        if original is None:
+                            path.unlink()
+                        else:
+                            backup.replace(path)
+                    raise
+    finally:
+        lock.rmdir()
+
+
 def record(args):
     """Validate an append against the workspace before replacing the receipt."""
     from . import revision
     root = args.work.resolve(strict=True)
     path = local(root, "review.json")
-    original = fingerprint(path) if path.is_file() else None
+    original = receipt_hash(root)
     comparison = local(root, "diff.json")
     is_diff = comparison.exists()
     if is_diff:
@@ -449,7 +504,7 @@ def record(args):
             raise ValueError("Cannot change reviewer in an existing review")
         data["source"] = args.source
     if not data.get("source"):
-        raise ValueError("Supply --source human, engineering or ai:MODEL on the first record")
+        raise ValueError("Supply --source human, engineering or ai:NAME on the first record")
     prior = {field: len(labels(data, field)) for field in ("seen", "heard")}
     if not is_diff:
         args.seen = list(viewed_pages(args.seen, p.overview))
@@ -461,38 +516,45 @@ def record(args):
         if any((args.events, args.type, args.frames, args.subject, args.segment,
                 args.action, args.confidence, args.status, args.approve, args.checked)):
             raise ValueError("For a comparison use --issue, --verdict and --reason")
-        revision.record(root, data, args)
+        result = revision.record(root, data, args)
+        summary = revision.diff_report.brief(result, revision.carry(result))
     else:
         if args.issue or args.verdict:
             raise ValueError("--issue and --verdict require a comparison")
         decisions(p, data, args)
         if args.approve:
             data["approve"] = True
-        compose(p, data)
-    with TemporaryDirectory(dir=root) as tmp:
-        dest = Path(tmp)/"review.json"
-        write_json(dest, data)
-        if path.is_symlink() or (fingerprint(path) if path.exists() else None) != original:
-            raise ValueError("Review changed while recording. Read it again")
-        dest.replace(path)
+        from .render import brief
+        result = localized(p, data)
+        summary = brief(result)
+    update_latest(root, original, summary.encode("utf-8"), data)
     seen, heard = len(data["seen"]), len(data["heard"])
-    print(f"Added this time: views {seen-prior['seen']}, listens {heard-prior['heard']}. "
-          f"Total: views {seen}, listens {heard}.")
-    if is_diff:
-        print("Run vqa report on this comparison to update the brief and next issue list in a new folder.")
+    if result["lang"] == "en":
+        print(f"Added this time: views {seen-prior['seen']}, listens {heard-prior['heard']}. "
+              f"Total: views {seen}, listens {heard}.")
+    else:
+        print(f"本次新增观看 {seen-prior['seen']} 项，试听 {heard-prior['heard']} 项。"
+              f"累计观看 {seen} 项，试听 {heard} 项。")
+    print(summary.splitlines()[0])
+    print(root/"brief.txt")
     return 0
 
 
-def export(work, out, review, lang=None):
-    from .render import brief, render
-    packet = Packet(work)
-    data = compose(packet, load_object(review) if review is not None else None)
+def localized(packet, receipt, lang=None):
+    data = compose(packet, receipt)
     data["lang"] = lang or ("en" if packet.probe.get("lang") == "en" else "zh")
     for row in data["detector"]["candidates"]:
         if data["lang"] == "en":
             row["reason"] = english.describe(row)
         elif packet.probe.get("lang") == "en":
             row["reason"] = row.get("reason_zh", probe.LABELS.get(row["type"], row["type"]))
+    return data
+
+
+def export(work, out, review, lang=None):
+    from .render import brief, render
+    packet = Packet(work)
+    data = localized(packet, load_object(review) if review is not None else None, lang)
     markdown, html = render(data)
     if out != work:
         for name in data["assets"]:
@@ -500,7 +562,7 @@ def export(work, out, review, lang=None):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(local(packet.root, name), target)
     write_json(out / "report.json", data)
-    (out / "brief.txt").write_text(brief(data), encoding="utf-8")
+    (out / "brief.txt").write_bytes(brief(data).encode("utf-8"))
     (out / "report.md").write_text(markdown, encoding="utf-8")
     (out / "report.html").write_text(html, encoding="utf-8")
     return data
@@ -509,6 +571,7 @@ def export(work, out, review, lang=None):
 def run(ff, args, out):
     review = args.review
     if review is None:
+        args.original_receipt = receipt_hash(args.work)
         auto = local(args.work, "review.json")
         if auto.exists():
             review = auto

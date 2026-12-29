@@ -113,6 +113,7 @@ class BudgetTests(unittest.TestCase):
         cli("record",w,"--source","engineering","--seen","1-6","--checked","visual_semantics")
         for lang, word, misleading in (("zh","覆盖 96 帧完整画面","剩余"),("en","96 full frames","left.")):
             cli("report",w,"--lang",lang,"--out",w/lang)
+            self.assertEqual((w/"brief.txt").read_bytes(),(w/lang/"brief.txt").read_bytes())
             for name in ("brief.txt","report.html","report.md"):
                 content = (w/lang/name).read_text(encoding="utf-8")
                 self.assertNotIn(misleading,content)

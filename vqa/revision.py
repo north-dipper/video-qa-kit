@@ -6,7 +6,7 @@ from . import budget, diff_report, english, probe, speech
 from .media import fingerprint, write_json
 from .records import array, load_object, local, numbers, require_hash, seconds, strings, text
 
-MEDIA = re.compile(r"pair-\d{8,}-\d{8,}\.png|(?:old|new)-(?:issue|audio_change|audio_candidate|mix_change)-\d{4,}\.wav")
+MEDIA = re.compile(r"(?:pair-\d{8,}-\d{8,}|pairs-\d{4,})\.png|(?:old|new)-(?:issue|audio_change|audio_candidate|mix_change)-\d{4,}\.wav")
 
 
 def rows(data):
@@ -321,7 +321,7 @@ def record(root, receipt, args):
             proof = [path for path in row["evidence"] if path in viewed]
         receipt["decisions"].append(dict(issue=args.issue[0], verdict=args.verdict,
                                          reason=args.reason, evidence=proof))
-    load(root, receipt, recording=True)
+    return load(root, receipt, recording=True)
 
 
 def queue(data):
@@ -350,7 +350,7 @@ def write(data, out):
     write_json(out / "issues.json", next_list)
     write_json(out / "diff.json", data)
     (out / "report.md").write_text(body, encoding="utf-8")
-    (out / "brief.txt").write_text(diff_report.brief(data, next_list), encoding="utf-8")
+    (out / "brief.txt").write_bytes(diff_report.brief(data, next_list).encode("utf-8"))
 
 
 def export(root, out, review, lang):

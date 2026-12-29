@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import audio, budget, compare, frames, mixes, probe, revision, speech
+from . import audio, budget, compare, frames, mixes, probe, revision, sheets, speech
 from .media import decode, fingerprint
 from .issues import REPEATABLE, SOUND, issue_type
 from .records import unique_object
@@ -202,7 +202,10 @@ def new_detections(old, new, comp):
         item = dict(row, points=[], evidence=[])
         if comp is not None and row["type"] not in SOUND:
             ns = row.get("neighbors", row["frames"])
-            for n in sorted({ns[0], ns[-1]}):
+            chosen = set(ns) if len(ns) <= 6 else {ns[0],ns[-1]}
+            if len(ns) > 6 and (window := comp.window(*row["segment"])):
+                chosen.add(int(comp.new[comp.peak(*window)]))
+            for n in sorted(chosen):
                 i = int(comp.new.searchsorted(n))
                 if i < len(comp.new) and comp.new[i] == n:
                     item["points"].append(describe_point(comp, i, old, new))
@@ -237,26 +240,61 @@ def video_changes(comp, old, new, issues):
     return changes
 
 
-def render_pairs(ff, old, new, items, out):
-    """Decode each original once for all its evidence frames."""
-    pairs = {}
-    for item in items:
-        for pt in item["points"]:
-            key = pt["old_frame"], pt["new_frame"]
-            pt["file"] = pairs.setdefault(key, f"pair-{key[0]:08d}-{key[1]:08d}.png")
-            item["evidence"].append(pt["file"])
-    if not pairs:
+def context_pairs(comp, keys):
+    """One adjacent comparison on either side, without widening the issue."""
+    def position(a, b):
+        return max(int(comp.old.searchsorted(a)), int(comp.new.searchsorted(b)))
+    start, end = position(*keys[0]), position(*keys[-1])
+    window = list(keys)
+    if start:
+        window.insert(0, (int(comp.old[start-1]), int(comp.new[start-1])))
+    if end+1 < len(comp.times):
+        window.append((int(comp.old[end+1]), int(comp.new[end+1])))
+    return window
+
+
+def render_pairs(ff, old, new, comp, items, out):
+    """Keep the individual evidence points but open just one image per short event."""
+    pages, indexed = {}, {}
+    # Give multi-frame rows first choice. A change at the same peak reuses their sheet.
+    for item in sorted(items, key=lambda row: -len(row["points"])):
+        points = item["points"]
+        for i in range(0, len(points), 6):
+            group = points[i:i+6]
+            keys = [(p["old_frame"],p["new_frame"]) for p in group]
+            name = indexed.get(keys[0])
+            if not name or not all(k in pages[name] for k in keys):
+                a, b = keys[0]
+                if len(keys) == 1:
+                    name = f"pair-{a:08d}-{b:08d}.png"
+                    pages[name] = keys
+                else:
+                    name = f"pairs-{len(pages)+1:04d}.png"
+                    pages[name] = context_pairs(comp, keys)
+                for key in keys:
+                    indexed[key] = name
+            for pt in group:
+                pt["file"] = name
+            if name not in item["evidence"]:
+                item["evidence"].append(name)
+    if not pages:
         return
     with TemporaryDirectory(dir=out) as folder:
         paths = []
         for side, cut in enumerate((old, new)):
             directory = Path(folder) / str(side)
             directory.mkdir()
-            ns = sorted({k[side] for k in pairs})
+            ns = sorted({k[side] for group in pages.values() for k in group})
             filters = "scale=960:540:force_original_aspect_ratio=decrease,setsar=1"
             images, _ = frames.stills(ff, cut.path, ns, filters, directory)
             paths.append({n: directory / img for n, img in images.items()})
-        for (a, b), name in pairs.items():
+        for name, group in pages.items():
+            if len(group) > 1:
+                rows = [[(paths[0][a], a, old.t.times[a]), (paths[1][b], b, new.t.times[b])]
+                        for a,b in group]
+                sheets.pairs(ff, out/name, rows, old.t.height > old.t.width or new.t.height > new.t.width)
+                continue
+            a, b = group[0]
             ff.run("-i", paths[0][a], "-i", paths[1][b], "-filter_complex",
                    "[0:v]pad=960:540:(ow-iw)/2:(oh-ih)/2[left];"
                    "[1:v]pad=960:540:(ow-iw)/2:(oh-ih)/2[right];[left][right]hstack",
@@ -362,7 +400,7 @@ def run(ff, args, out):
     sound = soundtrack(ff, old, new, issues, fresh, out)
     changes = [] if speech_only else video_changes(comp, old, new, issues)
     issue_audio(ff, old, new, issues + fresh, sound, out)
-    render_pairs(ff, old, new, issues + fresh + changes, out)
+    render_pairs(ff, old, new, comp, issues + fresh + changes, out)
     checked = []
     unchecked = ["semantic_repair", "audio_visual_events", "edit_retiming"]
     (unchecked if speech_only else checked).append("visual_change")

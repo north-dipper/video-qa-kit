@@ -474,7 +474,10 @@ def timing_verdict(issue, old, new):
 
 def describe_changes(data, en, short=False):
     comparison = data.get("speech") or {}
+    silent = data.get("audio", {}).get("state") == "absent"
     if not comparison:
+        if silent:
+            return ["Subtitle changes not checked." if en else "未查字幕变化。"]
         return ["Subtitle and narration changes not checked." if en else "未查字幕与旁白变化。"]
     lines = []
     if comparison.get("subtitles") is not None:
@@ -491,6 +494,8 @@ def describe_changes(data, en, short=False):
                        ("narration", "Recognized narration" if en else "旁白识别结果")):
         changes = comparison[key]
         if changes is None:
+            if silent and key == "narration":
+                continue
             lines.append(f"{label} changes not checked." if en else f"未核对{label}。")
             continue
         lines.append(f"{label} changes found: {len(changes)}." if en else f"{label}有 {len(changes)} 处变化。")

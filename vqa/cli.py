@@ -78,7 +78,7 @@ def parser():
         cmd.set_defaults(run=fn)
         if name == "record":
             cmd.add_argument("work", type=Path)
-            cmd.add_argument("--source", help="Required initially: human, engineering or ai:MODEL")
+            cmd.add_argument("--source", help="Required initially: human, engineering or ai:NAME")
             for field in ("seen", "heard", "checked", "unchecked"):
                 cmd.add_argument("--"+field, nargs="+", default=[], help="Sheet numbers e.g. 1-3 or actual paths" if field == "seen" else "Append actual "+field+" entries")
             cmd.set_defaults(events=[])
@@ -129,7 +129,7 @@ def parser():
             continue
         if name == "report":
             cmd.add_argument("work", type=Path, help="Review, probe or diff workspace")
-            cmd.add_argument("--review", type=Path, help="Reviewer JSON (default: WORK/review.json if present)")
+            cmd.add_argument("--review", type=Path, help="Export a separate receipt without changing the live brief")
             cmd.add_argument("--out", type=Path, help="New or empty directory (default: WORK/final, then final-2, final-3, ...)")
             cmd.add_argument("--require-ready", action="store_true",
                              help="Save the report, then exit 3 unless explicitly approved")
@@ -262,6 +262,9 @@ def main():
         print(f"{out} ({size / 1048576:.2f} MiB)")
         if args.run in (workspace.review, diff.run, report.run):
             summary = out/"brief.txt"
+            if args.run is report.run and args.review is None:
+                report.update_latest(args.work, args.original_receipt, summary.read_bytes())
+                summary = args.work/"brief.txt"
             paragraphs = summary.read_text(encoding="utf-8").strip().split("\n\n")
             if args.run is workspace.review and args.mode != "local":
                 from .render import clean, fmt, ordered
@@ -282,8 +285,15 @@ def main():
                 for i, path in enumerate(pages, 1):
                     print(f"{i}  first/{path.name}")
             elif args.run is diff.run:
-                for item in load_object(out/"queue.json")["next"]:
-                    print(item["path"])
+                images = load_object(out/"queue.json")["next"]
+                if images:
+                    comparison = load_object(out/"diff.json")
+                    labels = {}
+                    for row in comparison["findings"] + comparison["new_findings"]:
+                        for path in row["evidence"]:
+                            labels.setdefault(path, []).append(row["id"])
+                    for item in images:
+                        print(item["path"], *labels.get(item["path"], ()))
         return status or 0
     except (KeyError, TypeError, AttributeError, IndexError, OverflowError) as exc:
         print(f"vqa: malformed data or missing field: {exc}", file=sys.stderr)

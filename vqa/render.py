@@ -231,7 +231,8 @@ def checks(data, key):
     names = data[key]
     if not data["video"]["has_audio"]:
         names = [n for n in names if n not in (
-            "audio_visual_events", "av_offset", "loudness", "true_peak", "silence", "clipping")]
+            "audio_visual_events", "av_offset", "loudness", "true_peak", "silence", "clipping")
+                 and n not in speech.SOUND]
     if data.get("lang") == "en":
         return ", ".join(check_name(k, True) for k in names) or "None"
     items = [check_name(k, False) for k in names]
@@ -366,6 +367,10 @@ def speech_scope(data, en):
             (["subtitle_bounds", "subtitle_speed", "subtitle_script", "subtitle_sync"], "字幕", "Captions"),
             (["speech_text"], "旁白", "Narration"),
             (["stem_mismatch", "voice_masking", "voice_low"], "混音", "Mix")):
+        if not data["video"]["has_audio"]:
+            names = [k for k in names if k not in speech.SOUND]
+            if not names:
+                continue
         done = [k for k in names if k in checks]
         if not done:
             if not en:
@@ -450,9 +455,16 @@ def brief(data):
     lines.extend(speech_scope(data, en))
     missing = [k for k in data["unchecked"] if k not in speech.LABELS]
     if not data.get("speech") and any(k in speech.LABELS for k in data["unchecked"]):
-        lines.append("No caption, narration or stem comparison." if en else "未核对外挂字幕、旁白和混音分轨。")
+        if data["video"]["has_audio"]:
+            lines.append("No caption, narration or stem comparison." if en else "未核对外挂字幕、旁白和混音分轨。")
+        else:
+            lines.append("External captions not checked." if en else "未核对外挂字幕。")
     if data.get("usage", {}).get("mode") == "speech":
         missing = [k for k in missing if k != "visual_semantics"]
+    elif "visual_semantics" in missing and data["coverage"].get("complete"):
+        missing.remove("visual_semantics")
+        lines.append("All frames viewed. Content and motion checks have not been confirmed." if en else
+                     "画面已看全，内容和动作尚未登记确认。")
     own = data.get("reviewer", {}).get("unchecked", [])
     absent = checks(dict(data, unchecked=[k for k in missing if k not in own]), "unchecked")
     if absent not in ("无记录", "None"):

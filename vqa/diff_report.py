@@ -31,17 +31,10 @@ def english_markdown(data):
     def time(r):
         return f"{r[0]:.4f}–{r[1]:.4f} s"
 
+    shown = set()
+
     def pairs(row):
-        for pt in row["points"]:
-            x,y,w,h = pt["block"]
-            col = int(3 * (x+w/2) / data["grid"][0])
-            line = int(3 * (y+h/2) / data["grid"][1])
-            position = ("top", "middle", "bottom")[line]+" "+("left", "center", "right")[col]
-            alt = (f"Left, old frame {pt['old_frame']} at {pt['old_time']:.4f} s, luma {pt['old_luma']:.2f}. "
-                   f"Right, new frame {pt['new_frame']} at {pt['new_time']:.4f} s, luma {pt['new_luma']:.2f}. ")
-            alt += (f"Peak block difference {pt['block_delta']:.2f} at {position}." if pt["block_delta"]
-                    else "Thumbnails match.")
-            lines.append(f"![{alt}]({pt['file']})")
+        lines.extend(images(row, data["grid"], shown, en=True))
 
     common = data["common_segment"]
     lines = ["# Revision check"]
@@ -76,7 +69,7 @@ def english_markdown(data):
             row["reason"] = f"{row['changed_samples']} changed sample positions."
             a,b = row["evidence"]
             lines.append(f"{time(row['segment'])} · {row['reason']} [Old mix]({a}) · [New mix]({b})")
-    else:
+    elif sound["state"] != "absent":
         lines.append("No paired lossless mixes supplied.")
     lines.append({"added": "Soundtrack added.", "removed": "Soundtrack removed.",
                   "absent": "Neither cut has audio.", "channel_change": "Channel count changed. Comparison skipped.",
@@ -364,19 +357,35 @@ def counted(n, noun):
     return f"{n} {noun}" + ("" if n == 1 else "s")
 
 
-def images(item, grid):
-    lines = []
+def images(item, grid, shown, en=False):
+    """Describe each comparison point. Embed a shared sheet only once per report."""
+    descriptions = {}
     for pt in item["points"]:
         x, y, w, h = pt["block"]
         col = int(3 * (x + w/2) / grid[0])
         row = int(3 * (y + h/2) / grid[1])
-        change = (f"最大变化在画面{POSITION[row][col]}，块内平均差 {pt['block_delta']:.2f}"
-                  if pt["block_delta"] else "缩略画面相同")
-        alt = (f"左为旧版第 {pt['old_frame']} 帧，{pt['old_time']:.4f} 秒，平均亮度 {pt['old_luma']:.2f}。"
-               f"右为新版第 {pt['new_frame']} 帧，{pt['new_time']:.4f} 秒，平均亮度 {pt['new_luma']:.2f}。"
-               f"{change}。")
-        lines.extend([f"![{alt}]({pt['file']})", ""])
-    return lines
+        delta = pt["block_delta"]
+        if en:
+            position = ("top", "middle", "bottom")[row]+" "+("left", "center", "right")[col]
+            alt = (f"Left, old frame {pt['old_frame']} at {pt['old_time']:.4f} s, luma {pt['old_luma']:.2f}. "
+                   f"Right, new frame {pt['new_frame']} at {pt['new_time']:.4f} s, luma {pt['new_luma']:.2f}. ")
+            alt += f"Peak block difference {delta:.2f} at {position}." if delta else "Thumbnails match."
+        else:
+            change = f"最大变化在画面{POSITION[row][col]}，块内平均差 {delta:.2f}" if delta else "缩略画面相同"
+            alt = (f"左为旧版第 {pt['old_frame']} 帧，{pt['old_time']:.4f} 秒，平均亮度 {pt['old_luma']:.2f}。"
+                   f"右为新版第 {pt['new_frame']} 帧，{pt['new_time']:.4f} 秒，平均亮度 {pt['new_luma']:.2f}。"
+                   f"{change}。")
+        descriptions.setdefault(pt["file"], []).append(alt)
+    for name, parts in descriptions.items():
+        if name in shown:
+            continue
+        shown.add(name)
+        if len(parts) > 1:
+            parts.insert(0, "Read across each row in pairs, old left and new right." if en else
+                         "逐行从左往右看，每对左旧右新。")
+        yield f"![{' '.join(parts)}]({name})"
+        if not en:
+            yield ""
 
 
 def sound_lines(sound, masters, issues):
@@ -393,7 +402,7 @@ def sound_lines(sound, masters, issues):
             first, last = event["sample_range"]
             lines.extend([f"{span(event['segment'])}，从第 {first} 到第 {last-1} 个采样位置，"
                           f"{event['reason']}[听旧版终混]({a}) · [听新版终混]({b})", ""])
-    else:
+    elif sound["state"] != "absent":
         lines.extend(["未提供成对的无损终混。", ""])
     lines.extend(["### 成片音轨", ""])
     offset = sound.get("offset_ms")
@@ -439,6 +448,7 @@ def sound_lines(sound, masters, issues):
 
 
 def markdown(data):
+    shown = set()
     old, new = data["old"], data["new"]
     issues, changes, sound = data["findings"], data["changes"], data["audio"]
     lines = [
@@ -471,7 +481,7 @@ def markdown(data):
         label = "原问题记录" if item["id"].startswith("issue:") else "新增检测提示"
         lines.extend([f"### {item['id']} · {STATUS[item['status']]} · {interval}", "",
                       label + "　" + plain(item["reason"] or item["type"]), "", *decision(item, False), ""])
-        lines.extend(images(item, data["grid"]))
+        lines.extend(images(item, data["grid"], shown))
 
     lines.extend(sound_lines(sound, data["mixes"], issues))
     if speech_only(data):
@@ -494,5 +504,5 @@ def markdown(data):
         lines.append("共同区间内没有达到阈值的画面变化。")
     for i, item in enumerate(changes, 1):
         lines.extend([f"### 变化 {i} · {span(item['segment'])}", "", item["reason"], ""])
-        lines.extend(images(item, data["grid"]))
+        lines.extend(images(item, data["grid"], shown))
     return "\n".join(lines) + "\n"
