@@ -1,5 +1,4 @@
 """Extract original presentations. Sampling only affects the stills."""
-import json
 import math
 import re
 
@@ -7,27 +6,6 @@ import numpy as np
 
 from . import audio
 from .media import decode, fingerprint, source, write_json
-
-
-def from_plan(path, digest, window, part):
-    plan = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(plan, dict) or plan.get("sha256") != digest:
-        raise ValueError("Plan belongs to a different video")
-    try:
-        ns = [r["frame"] for r in plan["frames"]]
-        overview = set(plan["overview"])
-        budget = plan["budget"]
-    except (KeyError, TypeError) as exc:
-        raise ValueError("Malformed frame plan") from exc
-    if (type(budget) is not int or not ns or len(ns) > budget or
-            any(type(n) is not int for n in ns) or ns != sorted(set(ns)) or
-            not overview.issubset(ns) or ns[0] < window[0] or ns[-1] > window[-1]):
-        raise ValueError("Plan has invalid frame numbers, interval or budget")
-    if part == "overview":
-        return sorted(overview)
-    if part == "detail":
-        return [n for n in ns if n not in overview]
-    return ns
 
 
 def choose(t, window, args):
@@ -154,10 +132,6 @@ def render_clip(ff, args, t, window, filters, out):
 
 
 def run(ff, args, out):
-    if args.part and not args.plan:
-        raise ValueError("--part requires --plan")
-    if args.plan and args.no_stills and not args.sheet:
-        raise ValueError("Use --plan with stills or --sheet")
     if args.no_stills and not (args.sheet or args.clip or args.audio):
         raise ValueError("--no-stills requires --sheet, --clip or --audio")
     if (args.stack or args.slow) and not args.clip:
@@ -174,10 +148,7 @@ def run(ff, args, out):
     if args.audio and not t.has_audio:
         raise ValueError("No audio track in this video")
     digest = fingerprint(args.video)
-    if args.plan:
-        indices = from_plan(args.plan, digest, window, args.part)
-    else:
-        indices = choose(t, window, args) if args.sheet or not args.no_stills else []
+    indices = choose(t, window, args) if args.sheet or not args.no_stills else []
     filters, crop, size = transform(t, args.crop, args.scale)
     if args.plain_sheet and not args.sheet:
         raise ValueError("--plain-sheet requires --sheet")
@@ -185,11 +156,10 @@ def run(ff, args, out):
         from . import sheets
         if args.sheet > 12:
             raise ValueError("Use 1 to 12 columns per contact sheet")
-        images, pages = {}, []
+        images = {}
         if not args.no_stills:
             images, _ = stills(ff, args.video, indices, filters, out)
-        sheets.export(ff, args.video, t, {tuple(crop): [("sheet", indices, pages)]},
-                      out, columns=args.sheet)
+        pages = sheets.export(ff, args.video, t, crop, indices, out, columns=args.sheet)
     else:
         images, pages = stills(ff, args.video, indices, filters, out, args.sheet, not args.no_stills)
     data = dict(video=args.video.name, sha256=digest,

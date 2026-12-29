@@ -114,8 +114,7 @@ def run(ff, args, out):
             ff.run("-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", "640x360",
                    "-framerate", 24, "-i", raw, *sound, "-vf", vf, "-c:v", "libx264",
                    "-g", 1, "-threads", 2, "-pix_fmt", "yuv420p", "-crf", 15, dest)
-    workspace.review(ff, SimpleNamespace(video=old, budget=24, visual_only=True,
-                                         timeline=None, reference=None, lang=args.lang), out)
+    workspace.review(ff, SimpleNamespace(video=old, reference=None, lang=args.lang), out)
     comparison = out/"comparison"
     comparison.mkdir()
     diff.run(ff, SimpleNamespace(video=old, new=new, mixes=None,

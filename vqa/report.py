@@ -1,12 +1,13 @@
 """Merge detector results and first-hand observations without upgrading guesses."""
 from pathlib import Path
+import re
 import shutil
 from tempfile import TemporaryDirectory
 
 from . import budget, english, probe
 from .issues import SOUND, issue_type
 from .media import fingerprint, write_json
-from .records import Packet, array, gaps, load_object, local, numbers, ranges, require_hash, seconds, strings, text
+from .records import Packet, array, load_object, local, numbers, ranges, require_hash, seconds, strings, text
 
 
 def template(digest):
@@ -25,18 +26,8 @@ def source_name(data):
     return name
 
 
-def source_frames(packet, keys, region=None):
-    """A different corner of the same frame cannot clear a regional concern."""
-    support = set()
-    for key in keys:
-        asset = packet.assets[key]
-        if region is not None and asset.get("crop") is not None:
-            x, y, w, h = region
-            u, v, a, b = asset["crop"]
-            if x+w <= u or u+a <= x or y+h <= v or v+b <= y:
-                continue
-        support.update(asset["frames"])
-    return support
+def source_frames(packet, keys):
+    return {n for key in keys for n in packet.assets[key]["frames"]}
 
 
 def segment_bounds(p, ns, segment):
@@ -122,7 +113,7 @@ class Review:
             raise ValueError("Detector evidence changed since the measurement was recorded")
         items = [p.candidates.get(k) for k in targets]
         if not p.probe.get("speech") or any(not i or i["type"] not in probe.speech.LABELS for i in items):
-            raise ValueError("Use --measured with subtitle or speech detector --probe IDs")
+            raise ValueError("Use --measured with subtitle or speech detector event IDs")
         action = row.get("action")
         if action not in ("fix", "decide"):
             raise ValueError("Measurements can request a fix or a decision, not dismiss a candidate")
@@ -166,16 +157,6 @@ class Review:
             else:
                 covered = support.intersection(item["frames"])
             if not covered:
-                raise ValueError(f"Evidence does not cover {key}")
-        elif key in p.signals:
-            support = source_frames(p, proof, p.signals[key]["crop"])
-            if not set(p.signals[key]["frames"]) <= support:
-                raise ValueError(f"Cite all three frames in the affected region for {key}")
-        elif key.startswith("suspect:") and key[8:] in p.suspects:
-            row = p.suspects[key[8:]]
-            support = source_frames(p, proof, row.get("crop"))
-            a, b = min(row["frames"]), max(row["frames"])
-            if not any(a-1 <= n <= b+1 for n in support):
                 raise ValueError(f"Evidence does not cover {key}")
         else:
             raise ValueError(f"Unknown resolution target: {key}")
@@ -230,9 +211,6 @@ class Review:
             raise ValueError("Cite a clip or audio excerpt within the finding segment")
         key = f"review:{i}"
         targets = labels(row, "addresses")
-        linked = any(k in p.candidates for k in targets) and any(k not in p.candidates for k in targets)
-        if linked and (not ns or row.get("type") in SOUND):
-            raise ValueError("Only group related picture events. Record audio and missing slots separately.")
         for target in targets:
             self.resolve(target, key, proof)
         self.findings.append(dict(id=key, source=self.source, segment=segment, frames=ns,
@@ -240,59 +218,24 @@ class Review:
                                   type=text(row.get("type"), "type"),
                                   reason=text(row.get("reason"), "reason"), action=action,
                                   evidence=proof, confidence=confidence, status=status, addresses=targets))
-        if linked:
-            self.findings[-1]["linked_visual"] = True
-            self.findings[-1]["linked_frames"] = sorted(set(ns).intersection(
-                n for target in targets if target not in p.candidates
-                for n in (p.signals[target] if target in p.signals else p.suspects[target[8:]])["frames"]))
         if gap:
             self.findings[-1].update(frame_kind="missing_slot", frames=gap["frames"], neighbors=gap["neighbors"])
-
-
-def followups(p, review):
-    indexed = p.selections.get("first", set()) | p.selections.get("second", set())
-    rows = []
-    for ident, signal in p.signals.items():
-        ns = signal["frames"]
-        observed = source_frames(p, review.seen, signal["crop"])
-        rows.append(dict(id=ident, anchors=[signal["frame"]],
-                         observation=f"第 {signal['frame']} 帧附近有局部突变，需结合动作判断。",
-                         outcome=review.resolved.get(ident, "pending"), context=signal.get("evidence", []),
-                         unviewed_neighbors=sorted(set(ns) - observed)))
-    for ident, row in p.suspects.items():
-        key = "suspect:" + ident
-        observed = source_frames(p, review.seen, row.get("crop"))
-        req = p.plan.get("followups", {}).get(ident, {})
-        anchors = sorted(set(row["frames"]))
-        neighbors = {i for n in anchors for i in (n-1, n+1) if 0 <= i < p.count}
-        item = dict(id=key, anchors=anchors, outcome=review.resolved.get(key, "pending"),
-                    observation=text(row.get("observation", "待复核"), "observation"),
-                    context=p.contexts.get(ident, []),
-                    unviewed_neighbors=sorted((neighbors | set(anchors)) - observed))
-        if "search" in row:
-            a, b = row["search"]
-            item.update(search=[a, b], unplanned_ranges=req.get("unplanned_ranges"),
-                        unexported_ranges=gaps(a, b, indexed),
-                        unviewed_ranges=gaps(a, b, observed))
-        rows.append(item)
-    return rows
 
 
 def compose(p, raw):
     config = budget.current(p)
     if config and config["mode"] == "local" and raw is not None:
-        raise ValueError("Local mode is detector-only. Create a guided workspace for viewing receipts")
-    if not config and raw and "peer" in raw:
-        raise ValueError("Peer receipts need a pro workspace")
+        raise ValueError("Local mode is detector-only. Create a visual workspace for viewing receipts")
+    if raw is not None and "peer" in raw:
+        raise ValueError("Unexpected reviewer field: peer")
     review = Review(p, raw if raw is not None else {})
     if raw is not None:
         review.read()
     speech_only = config and config["mode"] == "speech"
     if speech_only and (review.seen or {"visual_semantics", "audio_visual_events"} & set(review.checked)):
-        raise ValueError("Speech mode excludes pictures. Start a guided review to check visuals")
+        raise ValueError("Speech mode excludes pictures. Start a visual review to check visuals")
     unresolved = [item for key, item in p.candidates.items() if key not in review.resolved]
     findings = sorted(unresolved + review.findings, key=lambda item: item["segment"][0])
-    suspects = followups(p, review)
     checked = list(p.probe["checked"])
     unchecked = [k for k in p.probe["unchecked"]
                  if not (k in ("visual_semantics", "audio_visual_events") and k in review.checked)]
@@ -300,9 +243,6 @@ def compose(p, raw):
         if k not in checked and k not in unchecked:
             checked.append(k)
     unchecked.extend(review.unchecked)
-    for s in suspects:
-        if s["outcome"] == "pending" or s.get("unviewed_ranges") or s["unviewed_neighbors"]:
-            unchecked.append(s["id"])
     blockers = list(p.probe.get("speech", {}).get("gaps", []))
     if "timing_conflict" in blockers and "source" in review.heard and "audio_visual_events" in review.checked:
         blockers.remove("timing_conflict")
@@ -310,18 +250,10 @@ def compose(p, raw):
         blockers.append("picture excluded from speech review")
     usage = budget.usage(p, config, raw or {}) if config else None
     progress = budget.progress(p, review.full) if config and config["primary"] else None
-    if progress and not progress["complete"]:
-        if not progress["focused"]:
-            blockers.append("run focus to finish the frame plan")
-        else:
-            blockers.append(f"full frames seen: {progress['planned_full']}/{progress['planned']}. "
-                            "Check queue and record the remaining planned frames")
+    if progress and len(review.full) < p.count:
+        blockers.append(f"Full frames viewed: {len(review.full)}/{p.count}. Only full coverage allows approval.")
         if raw is not None:
-            unchecked.append("planned_frames" if progress["focused"] else "focus_pass")
-    peer = budget.peer_receipt(p, (raw or {}).get("peer"))
-    if config and config["peer"] and not (peer and peer["agree"]):
-        blockers.append("independent visual review not approved")
-        unchecked.append("独立复核尚有分歧" if peer else "尚缺独立复核")
+            unchecked.append("planned_frames")
     overview = p.selections.get("first", set())
     if not overview or not overview <= review.full:
         blockers.append("complete overview not seen in full framing")
@@ -332,7 +264,6 @@ def compose(p, raw):
             blockers.append("full soundtrack not heard")
     blockers.extend(sorted(needed - set(review.checked)))
     blockers.extend(item["id"] for item in findings)
-    blockers.extend(k for k in unchecked if k.startswith(("suspect:", "spot:")))
     if review.unchecked:
         blockers.append("unchecked: " + ", ".join(review.unchecked))
     has_fix = any(f.get("action") == "fix" for f in findings)
@@ -345,25 +276,19 @@ def compose(p, raw):
     if review.accepted and decision != "ready":
         raise ValueError("Cannot approve: " + " / ".join(blockers)
                          + ". Leave approve=false for a partial review.")
-    exported = p.selections.get("first", set()) | p.selections.get("second", set())
+    exported = p.selections.get("first", set())
     used = set(review.seen + review.heard) - {"source"}
-    if peer:
-        used.update(peer["seen"])
     for item in p.candidates.values():
         used.update(item["evidence"])
     used.update(p.overview)
-    for keys in p.contexts.values():
-        used.update(keys)
-    for signal in p.signals.values():
-        used.update(signal.get("evidence", []))
     data = dict(schema_version=1, file=Path(p.probe["file"]).name, sha256=p.digest,
                 video=p.video, decision=decision, checked=checked, approval_blockers=blockers,
-                unchecked=list(dict.fromkeys(unchecked)), findings=findings, suspects=suspects,
+                unchecked=list(dict.fromkeys(unchecked)), findings=findings,
                 dismissed=review.dismissed, resolutions=review.resolved,
                 detector=dict(checked=p.probe["checked"], unchecked=p.probe["unchecked"],
                               candidates=list(p.candidates.values()), cuts=p.probe.get("cuts", []),
-                              signals=list(p.signals.values())),
-                coverage=dict(budget=p.plan.get("budget"), planned=p.plan.get("count"),
+                              signals=p.probe.get("signals", [])),
+                coverage=dict(planned=p.plan.get("count"),
                               exported=len(exported), viewed=len(review.viewed), full_frames=len(review.full),
                               crop_only=len(review.viewed - review.full), cropped_images=review.cropped_images,
                               full_frame_ranges=ranges(review.full), crop_only_ranges=ranges(review.viewed - review.full),
@@ -375,8 +300,6 @@ def compose(p, raw):
         data["usage"] = usage
     if progress:
         data["coverage"].update(progress)
-    if peer:
-        data["peer"] = peer
     if "speech" in p.probe:
         data["speech"] = p.probe["speech"]
     if "caption_steps" in p.probe:
@@ -393,32 +316,40 @@ def compose(p, raw):
 
 
 def observation(p, data, args):
-    """Write the same structure consumed by Review, including grouped resolutions."""
-    for key in args.target or []:
-        if key.startswith("probe:"):
-            raise ValueError(f"Use --probe {key} for a detector event. --target accepts spot: and suspect: IDs")
-    if not (args.action and args.reason and args.evidence):
-        raise ValueError("Supply --action, --reason and --evidence for a finding or dismissal")
-    targets = ([args.probe] if args.probe else []) + (args.target or [])
-    if len(set(targets)) != len(targets):
-        raise ValueError("List each target once")
+    """Resolve a numbered event or add a free observation using receipts already logged."""
+    if not (args.action and args.reason):
+        raise ValueError("Supply --action and --reason")
+    targets = [args.probe] if args.probe else []
+    if args.probe and args.probe not in p.candidates:
+        raise ValueError(f"Unknown event: {args.probe}")
+    proof = args.evidence
+    if not proof:
+        if args.probe:
+            candidate = p.candidates[args.probe]
+            if candidate["type"] in SOUND:
+                proof = [k for k in candidate["evidence"] if k in data["heard"] or "source" in data["heard"]]
+            else:
+                want = set(candidate.get("neighbors", candidate["frames"]))
+                proof = [k for k in data["seen"] if want.intersection(p.assets[k]["frames"])]
+        elif args.frames:
+            proof = [k for k in data["seen"] if set(args.frames).intersection(p.assets[k]["frames"])]
+    if not proof:
+        raise ValueError("No matching evidence. Use --seen or --heard for actual observations.")
     if args.action == "dismiss":
-        if not targets or any((args.type, args.subject, args.frames, args.segment, args.status, args.confidence)):
-            raise ValueError("Dismissal needs --probe or --target, without new finding fields")
-        for key in targets:
-            data.setdefault("dismissed", []).append(dict(target=key, reason=args.reason,
-                                                        evidence=args.evidence))
+        if not targets:
+            raise ValueError("Dismiss a numbered event with --dismiss ID REASON")
+        data.setdefault("dismissed", []).append(dict(target=args.probe, reason=args.reason, evidence=proof))
         return
     if args.probe:
-        if args.probe not in p.candidates or any((args.type, args.subject, args.frames, args.segment)):
-            raise ValueError("Use a valid --probe alone. Type, subject and timing come from the detector")
+        if any((args.type, args.subject, args.frames, args.segment)):
+            raise ValueError("Use a numbered event alone. Type, subject and timing come from the detector")
         item = p.candidates[args.probe]
         kind = item["type"]
         segment = item["segment"]
         if kind in SOUND or "neighbors" in item:
             ns = []
         else:
-            covered = source_frames(p, [key for key in args.evidence if key in p.assets])
+            covered = source_frames(p, [key for key in proof if key in p.assets])
             ns = sorted(covered.intersection(item["frames"]))
             if kind in probe.speech.LABELS:
                 # Older packets also indexed the frame preceding a cue.
@@ -426,21 +357,6 @@ def observation(p, data, args):
             if not ns:
                 hint = " For SRT evidence use --measured instead of an image." if kind in probe.speech.LABELS else ""
                 raise ValueError("Evidence must show an affected frame inside the detector interval." + hint)
-            if args.target:
-                # Preserve the adjacent movement as well as the detector span.
-                # A later measurement alone must not clear the visual question.
-                for ident in args.target:
-                    related = p.signals.get(ident) or (p.suspects.get(ident[8:]) if ident.startswith("suspect:") else None)
-                    if not related:
-                        raise ValueError(f"Unknown resolution target: {ident}")
-                    extra = set(related["frames"]) & covered
-                    if not any(min(item["frames"])-1 <= n <= max(item["frames"])+1 for n in extra):
-                        raise ValueError(f"Record {ident} separately or cite adjacent frames for {args.probe}")
-                    ns = sorted(set(ns) | extra)
-                from .workspace import cached_scan
-                timeline, *_ = cached_scan(p.root, load_object(local(p.root, "plan.json")))
-                segment = [min(segment[0], float(timeline.times[ns[0]])),
-                           max(segment[1], timeline.stop(ns[-1]))]
         titles = english.LABELS if p.probe.get("lang") == "en" else probe.LABELS
         subject = titles.get(kind, kind)
     else:
@@ -456,16 +372,54 @@ def observation(p, data, args):
             require_hash(initial, p.digest, "First plan")
             if "scan" not in initial:
                 raise ValueError("Supply --segment for a workspace without saved timestamps")
-            timeline, *_ = cached_scan(p.root, initial)
+            timeline = cached_scan(p.root, initial)
             segment = [float(timeline.times[min(ns)]), timeline.stop(max(ns))]
-        if kind in SOUND and not any(k.endswith(".wav") for k in args.evidence):
+        if kind in SOUND and not any(k.endswith(".wav") for k in proof):
             raise ValueError("A sound finding requires a matching WAV excerpt")
-        if kind not in SOUND and not any(k.endswith((".mp4", ".png")) for k in args.evidence):
+        if kind not in SOUND and not any(k.endswith((".mp4", ".png")) for k in proof):
             raise ValueError("A picture finding requires frame or clip evidence")
     data.setdefault("findings", []).append(dict(
         type=kind, subject=subject, frames=ns, segment=segment, status=args.status or "present",
         action=args.action, confidence=args.confidence or "medium", reason=args.reason,
-        addresses=targets, evidence=args.evidence))
+        addresses=targets, evidence=proof))
+
+
+def viewed_pages(keys, pages):
+    """Allow a short list of explicitly viewed sheet numbers, never infer all."""
+    for key in keys:
+        if not re.fullmatch(r"[0-9]+(-[0-9]+)?", key):
+            yield key
+            continue
+        limits = key.split("-")
+        start, last = int(limits[0]), int(limits[-1])
+        if not 1 <= start <= last <= len(pages):
+            raise ValueError(f"Invalid sheet {key}. Numbered sheets start at 1 and end at {len(pages)}.")
+        yield from pages[start-1:last]
+
+
+def decisions(p, data, args):
+    if args.measured and (not args.events or args.seen or args.heard or args.checked
+                          or args.approve or args.evidence):
+        raise ValueError("Use --measured with --fix or --decide, separately from media or approval")
+    if args.events:
+        if any((args.type, args.subject, args.frames, args.segment, args.reason, args.action,
+                args.confidence, args.status)):
+            raise ValueError("Record a new observation separately from numbered events")
+        for action, ids, why in args.events:
+            if not re.fullmatch(r"[1-9][0-9]*(,[1-9][0-9]*)*", ids):
+                raise ValueError("Use event numbers such as 1 or 1,2")
+            targets = ["probe:"+n for n in ids.split(",")]
+            if args.measured:
+                data.setdefault("measurements", []).append(dict(
+                    targets=targets, action=action, reason=why, probe_sha256=p.probe_hash))
+            else:
+                for key in targets:
+                    args.probe, args.action, args.reason = key, action, why
+                    observation(p, data, args)
+    elif any((args.type, args.subject, args.frames, args.segment, args.reason, args.action,
+              args.confidence, args.status, args.evidence)):
+        args.probe = None
+        observation(p, data, args)
 
 
 def record(args):
@@ -483,7 +437,7 @@ def record(args):
         p = Packet(root)
         cfg = budget.current(p)
         if not cfg or cfg["mode"] == "local":
-            raise ValueError("Use a guided review directory")
+            raise ValueError("Use a visual or speech review directory")
         digest = p.digest
         initial = template(digest)
     data = load_object(path) if path.exists() else initial
@@ -497,34 +451,21 @@ def record(args):
     if not data.get("source"):
         raise ValueError("Supply --source human, engineering or ai:MODEL on the first record")
     prior = {field: len(labels(data, field)) for field in ("seen", "heard")}
+    if not is_diff:
+        args.seen = list(viewed_pages(args.seen, p.overview))
+        if any(key not in p.assets for key in args.seen):
+            raise ValueError("Unknown media in --seen")
     for field in ("seen", "heard", "checked", "unchecked"):
         data[field] = list(dict.fromkeys(labels(data, field) + getattr(args, field)))
-    single = any((args.probe, args.target, args.type, args.frames, args.subject, args.segment,
-                  args.action, args.confidence, args.status))
     if is_diff:
-        if single or args.approve or args.checked:
-            raise ValueError("For a diff use --issue, --verdict and --reason with --measured or --evidence")
+        if any((args.events, args.type, args.frames, args.subject, args.segment,
+                args.action, args.confidence, args.status, args.approve, args.checked)):
+            raise ValueError("For a comparison use --issue, --verdict and --reason")
         revision.record(root, data, args)
-    elif args.measured:
-        if (not args.probe or args.action not in ("fix", "decide") or not args.reason
-                or (args.status and (args.action, args.status) != ("decide", "unconfirmed"))
-                or any((args.approve, args.issue, args.verdict, args.target, args.type, args.subject,
-                        args.frames, args.segment, args.confidence, args.evidence,
-                        args.seen, args.heard, args.checked))):
-            raise ValueError("Use --measured --probe probe:N --action fix|decide --reason TEXT "
-                             "without playback receipts, evidence paths, overrides or approval")
-        data.setdefault("measurements", []).append(dict(targets=args.probe, action=args.action,
-                                                        reason=args.reason, probe_sha256=p.probe_hash))
-        compose(p, data)
     else:
         if args.issue or args.verdict:
-            raise ValueError("--issue and --verdict require a diff workspace")
-        if args.probe:
-            if len(args.probe) > 1:
-                raise ValueError("Use a single --probe ID for a viewing or listening receipt")
-            args.probe = args.probe[0]
-        if single or args.reason or args.evidence:
-            observation(p, data, args)
+            raise ValueError("--issue and --verdict require a comparison")
+        decisions(p, data, args)
         if args.approve:
             data["approve"] = True
         compose(p, data)

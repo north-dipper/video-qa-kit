@@ -14,10 +14,10 @@ Read `text-check/brief.txt` first. The script is optional. SRT alone checks cue 
 
 ## Add offline recognition
 
-Install in a virtual environment with Python 3.10 or newer. The optional FFmpeg extra can be omitted when a working FFmpeg binary is already available. Download weights once on a connected machine or bring a local copy. The following example uses the [multilingual small model](https://huggingface.co/Systran/faster-whisper-small) at a fixed revision.
+Install from the source folder in a virtual environment with Python 3.10 or newer. The optional FFmpeg extra can be omitted when a working FFmpeg binary is already available. Download weights once on a connected machine or bring a local copy. The following example uses the [multilingual small model](https://huggingface.co/Systran/faster-whisper-small) at a fixed revision.
 
 ```sh
-python -m pip install "video-qa-kit[speech,ffmpeg]"
+python -m pip install ".[speech,ffmpeg]"
 python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-small', revision='536b0662742c02347bc0e980a01041f333bce120', local_dir='speech-model', allow_patterns=['config.json','model.bin','tokenizer.json','vocabulary.txt'])"
 ```
 
@@ -28,7 +28,7 @@ vqa align voice.wav --script script.txt --speech-model speech-model --speech-lan
 vqa review cut.mp4 --subtitles captions.srt --script script.txt --speech-model speech-model --speech-language en --lang en --out check
 ```
 
-For alignment, start with short sentences on separate lines. The tool also splits at sentence endings. Inspect `alignment.json`. Timings are estimates. A multi-character recognition unit is divided proportionally and marked `estimated`. Unmatched text has null timing. If a line doesn't match, timings overlap, or the subtitles would not fit, exit 3 preserves the alignment for review. Correct the recording or script as appropriate and use a new output directory. A successful run adds `draft.srt` and `timeline.json`. Cues last at least a second, with up to two lines of 16 full-width characters or 32 narrow characters each. Pass `--timeline timing/timeline.json` to a guided review of the matching edit. Rebuild after retiming.
+For alignment, start with short sentences on separate lines. The tool also splits at sentence endings. Inspect `alignment.json`. Timings are estimates. A multi-character recognition unit is divided proportionally and marked `estimated`. Unmatched text has null timing. If a line doesn't match, timings overlap, or the subtitles would not fit, exit 3 preserves the alignment for review. Correct the recording or script as appropriate and use a new output directory. A successful run adds `draft.srt` and `timeline.json`. Cues last at least a second, with up to two lines of 16 full-width characters or 32 narrow characters each. Use the timeline in your editor and rebuild it after retiming.
 
 Recognition uses the first audio track and does not receive the script or captions. Review compares ordered text across the whole cut, ignoring case and punctuation. Repeated phrases, names, homophones, numbers, script variants and music can mislead the recognizer. Listen to the WAV evidence. Start or end offsets over 0.3 seconds are flagged. Recheck unmatched cues by ear. The tool processes the complete decoded track in memory, so start with short clips.
 
@@ -36,15 +36,15 @@ Optionally add `--stems voice.wav background.wav`. Use synchronized stems coveri
 
 ## Work without pictures
 
-Use `review --mode speech` for an audio and external-caption assignment. It reads video timestamps, generates no images, and skips the visual checks. No focus pass or approval is available. Read `brief.txt` for scope, then `report.md` for the full normalized transcript, measurements, excerpts and probe IDs. A full review with the same inputs also supports measurement receipts. The detector-only `local` mode does not accept receipts.
+Use `review --mode speech` for an audio and external-caption assignment. It reads video timestamps, generates no images, and skips the visual checks. A sound check cannot approve the whole cut. Read `brief.txt` for scope, then `report.md` for the full normalized transcript, measurements, excerpts and probe IDs. A full review with the same inputs also supports measurement receipts. The detector-only `local` mode does not accept receipts.
 
 ```sh
 vqa review cut.mp4 --mode speech --script script.txt --subtitles captions.srt --speech-model speech-model --speech-language en --lang en --stems voice.wav music.wav --out dialogue
-vqa record dialogue --source human --measured --probe probe:1 probe:2 --action fix --reason "Shift these two late cues earlier."
+vqa record dialogue --source human --measured --fix 1,2 "Shift these two late cues earlier."
 vqa report dialogue
 ```
 
-Use actual IDs, source (`human`, `engineering` or `ai:MODEL`) and reason. The example assumes two measured late cues. Group only a single change, such as several offsets, the timing and speed of the same cue, or overlapping mix findings. The brief counts one change, while diff can recheck every affected cue. Keep unrelated changes separate. Use `decide` for uncertain evidence. Measurements cannot dismiss an alert, certify playback or approve delivery. Only log `--heard` after listening. To extract the whole track, use `vqa frames cut.mp4 --audio --no-stills --out dialogue/extra/sound`.
+Use actual IDs, source (`human`, `engineering` or `ai:MODEL`) and reason. The example assumes two measured late cues. Group only a single change, such as several offsets, the timing and speed of the same cue, or overlapping mix findings. The brief counts one change, while diff can recheck every affected cue. Keep unrelated changes separate. Use `--decide ID REASON` for uncertain evidence. Measurements cannot dismiss an alert, certify playback or approve delivery. Only log `--heard` after listening. To extract the whole track, use `vqa frames cut.mp4 --audio --no-stills --out dialogue/extra/sound`.
 
 The stem check compares voice plus background against the first audio stream at 16 kHz mono. It flags residual power above 1% of export power across the cut or in a half-second window, subject to noise floors of −70 and −60 dBFS respectively. This is an approximate diagnostic. Different gain, mastering or latency can fail this test. Resolve a mismatch before acting on stem attribution. Where timings are available, compare RMS over active 10 ms bins. With three or more eligible lines, a voice level at least 8 dB below the median gets a separate alert.
 
@@ -58,7 +58,7 @@ In a picture review, the tool sets aside likely subtitle transitions only when b
 vqa diff cut.mp4 revised.mp4 --mode speech --issues check --subtitles captions.srt revised.srt --script script.txt script.txt --speech-model speech-model --speech-language en --lang en --out changes
 ```
 
-If comparing stems, append `--stems old-voice.wav old-bed.wav new-voice.wav new-bed.wav`. Supply files in old/new order. Keep the approved script the same unless the brief changed. Read `changes/brief.txt` for all caption edits. An identical shift across cues is summarized once. See `report.md` and `diff.json` for individual timings. Text changes may be intentional. Recheck speech and subtitle issues before marking them fixed. Use a fresh review without `--previous` when sidecar files change.
+If comparing stems, append `--stems old-voice.wav old-bed.wav new-voice.wav new-bed.wav`. Supply files in old/new order. Keep the approved script the same unless the brief changed. Read `changes/brief.txt` for all caption edits. An identical shift across cues is summarized once. See `report.md` and `diff.json` for individual timings. Text changes may be intentional. Recheck speech and subtitle issues before marking them fixed. Use a fresh `--out DIR` to review changed inputs independently.
 
 Where both stems match the export, review aligns the voice stem even when the mix transcript looks correct. When two timing estimates differ by more than 0.3 s, inspect the reported discrepancy before retiming. Timing verdicts only cover the supplied SRT. For comparisons, the program can reuse recognition in phrases with identical input samples on the same clock. It compares decoded 16 kHz mono samples around the phrase. Reusing mix text additionally requires unchanged background and exported audio there. Check the raw alternatives in `diff.json` under `speech.new.reused`.
 
@@ -90,20 +90,20 @@ vqa review cut.mp4 --subtitles captions.srt --script script.txt --speech-model s
 vqa diff cut.mp4 revised.mp4 --mode speech --issues check --subtitles captions.srt revised.srt --script script.txt script.txt --speech-model speech-model --speech-language zh --out changes
 ```
 
-1. 对轴用干声，一行一句，句末标点也会切分。先看 `alignment.json`。识别器一次给多个字的时间时，字内按等分估算，标记 `estimated`。未匹配的字不填时间。文字、时段或排版有冲突时退出码为 3，保留对轴结果，核实后换新目录重跑。成功时输出 `draft.srt` 和 `timeline.json`。字幕至少显示一秒，每条最多两行，每行最多 16 个全角字符。在同时间线的引导审片中可传 `--timeline timing/timeline.json`。
+1. 对轴用干声，一行一句，句末标点也会切分。先看 `alignment.json`。识别器一次给多个字的时间时，字内按等分估算，标记 `estimated`。未匹配的字不填时间。文字、时段或排版有冲突时退出码为 3，保留对轴结果，核实后换新目录重跑。成功时输出 `draft.srt` 和 `timeline.json`。字幕至少显示一秒，每条最多两行，每行最多 16 个全角字符。剪辑改动后重新生成时间表。
 2. 审片时程序直接听成片第一条音轨，听写时不提供定稿和字幕。起止时间相差超过 0.3 秒会提示。先听 `brief.txt`，再听相应的 WAV。重复句、同音字、繁简、专名、数字和配乐都可能干扰识别。整条音轨在内存中处理，建议先用短片。报告含识别文字，分享前检查内容。
 3. 有分轨时加 `--stems voice.wav background.wav`。按实际混音音量导出，同起点、同片长。每 400 毫秒至少有 120 毫秒人声活动时，背景有效电平达到或超过人声会提示试听。听不听得清还要实际听。
-4. 两版对照按旧、新顺序提供文件。定稿没变时同一路径填两次。分轨按旧旁白、旧背景、新旁白、新背景传四个文件。简报覆盖所有字幕改动，整体等量移动时合成一句。每条时间见 `report.md` 和 `diff.json`。字幕和人声问题要复核后再判修复。外挂文件变化后若要重做初审，另开目录并省略 `--previous`。
+4. 两版对照按旧、新顺序提供文件。定稿没变时同一路径填两次。分轨按旧旁白、旧背景、新旁白、新背景传四个文件。简报覆盖所有字幕改动，整体等量移动时合成一句。每条时间见 `report.md` 和 `diff.json`。字幕和人声问题要复核后再判修复。外挂文件变化后若要重做初审，用 `--out 新目录`。
 
 ### 不看图也能交字幕和声音意见
 
 ```sh
 vqa review cut.mp4 --mode speech --subtitles captions.srt --script script.txt --speech-model speech-model --stems voice.wav music.wav --out dialogue
-vqa record dialogue --source human --measured --probe probe:1 probe:2 --action fix --reason "这两条字幕整体偏晚，起止时间一起提前。"
+vqa record dialogue --source human --measured --fix 1,2 "这两条字幕整体偏晚，起止时间一起提前。"
 vqa report dialogue
 ```
 
-示例假设前两条都是偏晚的字幕。用 `report.md` 里的实际编号、审片者身份和理由。多条偏移、同一条字幕的读速和时长、同一段的混音问题可分别合并为一项修改，逐条测量仍会带入两版对照。纯听写分歧留待核实或记 `--action decide`。测量不会登记为试听，不能据此排除问题或批准交付。完整原声可用 `vqa frames cut.mp4 --audio --no-stills --out dialogue/extra/sound` 取出。只有真听过才能另记 `--heard`。
+示例假设前两条都是偏晚的字幕。用 `report.md` 里的实际编号、审片者身份和理由。多条偏移、同一条字幕的读速和时长、同一段的混音问题可分别合并为一项修改，逐条测量仍会带入两版对照。纯听写分歧留待核实或记 `--decide 编号 理由`。测量不会登记为试听，不能据此排除问题或批准交付。完整原声可用 `vqa frames cut.mp4 --audio --no-stills --out dialogue/extra/sound` 取出。只有真听过才能另记 `--heard`。
 
 先读 `brief.txt`，再看详细报告中的听写全文与每句音量。分轨相加后与成片按 16 千赫单声道比较，全片或半秒内残差功率超过成片的百分之一时会提示，噪声门限分别为 −70、−60 dBFS。音量、母带处理和延时都会影响结果。若不匹配，先核分轨和版本。至少三句可测时，某句人声比中位值低 8 分贝及以上会单列。
 

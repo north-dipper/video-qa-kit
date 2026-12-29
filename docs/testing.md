@@ -15,20 +15,16 @@ python -m unittest discover -s tests -v
 
 打开 `demo-test/brief.txt` 和 `demo-test/comparison/report.md`。第一条示例片在 2 秒处有一帧白闪，编号 48。第二条片同一位置恢复。示例在 2.6 到 3.4 秒另有一处短静音，修订版恢复海浪声。首轮结果仍应要求复核。打开 `demo-test/report.html`，关掉网络也能看图，窄窗口应能顺序读完报告。
 
-自动测试包括解码后的时间戳、丢帧与重复、片尾静音、终混对齐、跨版本差异、预算、局部跳变、观看范围和证据导出。用错剪辑、裁错位置、拿相邻帧替代白闪当帧、替换证据文件、缺少试听记录，都有对应反例。只靠体检结果不能得到 `ready`。
+自动测试包括解码后的时间戳、丢帧与重复、片尾静音、终混对齐、跨版本差异、概览选帧、自动接续、观看范围和证据导出。用错剪辑、裁错位置、拿相邻帧替代白闪当帧、替换证据文件、缺少试听记录，都有对应反例。只靠体检结果不能得到 `ready`。
 
-## 看图名额与记录
-
-要检查用量记录，可以拿示例运行以下命令。
+## 核对观看记录
 
 ```sh
-vqa review demo-test/before.mp4 --mode quick --max-images 3 --out budget-test
-vqa queue budget-test --limit 1 --out first-batch
-vqa focus demo-test/before.mp4 --work budget-test
-vqa queue budget-test
+vqa review demo-test/before.mp4
+vqa diff demo-test/before.mp4 demo-test/after.mp4
 ```
 
-第一批只有一张图片，手动查看前不要填写观看记录。最后一条命令此时仍显示初审已看零张，下一批最多三张。主动登记已看的图片后，剩余名额应随之减少。
+第一条会列出六张拼图。此时观看和试听记录都应为零。只看过第一张拼图时，用 `vqa record demo-test/before.mp4.vqa --source human --seen 1`，再运行 `vqa report demo-test/before.mp4.vqa`。简报应先告知 96 帧中看了 16 帧。第二条命令会接上旧片旁的问题单。对照结果不允许批准整片。
 
 ## 可选的九条对照视频
 
@@ -48,7 +44,7 @@ python -m unittest discover -s tests -p test_cases.py -v
 python -m pip wheel --no-deps . --wheel-dir dist
 ```
 
-在另一个独立环境中安装生成的 wheel。切到源码目录之外，运行 `vqa --version`、`vqa demo --out demo` 和 `vqa skill --out video-review`。确认报告有样式、证据图能打开，技能目录包含说明、复核格式和十份问题单。用 `vqa report demo --require-ready` 复查首轮记录时，应保存报告并退出 3。命令失败退出 1，参数错误通常退出 2。
+在另一个独立环境中安装生成的 wheel。切到源码目录之外，运行 `vqa --version`、`vqa demo --out demo` 和 `vqa skill --out video-review`。确认报告有样式、证据图能打开，技能目录只含一份 SKILL.md。用 `vqa report demo --require-ready` 复查首轮记录时，应保存报告并退出 3。命令失败退出 1，参数错误通常退出 2。
 
 ## 如何判断对真实创作有没有帮助
 

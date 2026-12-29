@@ -310,34 +310,24 @@ def record(root, receipt, args):
         receipt["decisions"].append(dict(issues=args.issue, verdict=args.verdict,
                                          basis="measurement", reason=args.reason))
     elif any((args.issue, args.verdict, args.reason, args.evidence)):
-        if not all((args.issue, args.verdict, args.reason, args.evidence)) or len(args.issue) != 1:
-            raise ValueError("Use one --issue, --verdict, --reason and --evidence together")
+        if not all((args.issue, args.verdict, args.reason)) or len(args.issue) != 1:
+            raise ValueError("Use one --issue, --verdict and --reason together")
+        proof = args.evidence
+        if not proof:
+            row = dict(rows(load_object(local(root, "diff.json")))).get(args.issue[0])
+            if row is None:
+                raise ValueError("Unknown comparison issue")
+            viewed = set(receipt["seen"] + receipt["heard"])
+            proof = [path for path in row["evidence"] if path in viewed]
         receipt["decisions"].append(dict(issue=args.issue[0], verdict=args.verdict,
-                                         reason=args.reason, evidence=args.evidence))
+                                         reason=args.reason, evidence=proof))
     load(root, receipt, recording=True)
 
 
-def queue(data, limit=None, root=None):
+def queue(data):
     seen = data.get("reviewer", {}).get("seen", [])
-    extras, indexes = [], {}
-    if root is not None and data["viewing"]["primary"] > len(seen) and local(root, "extra").is_dir():
-        for folder in sorted((root/"extra").iterdir()):
-            if not folder.is_dir() or folder.is_symlink():
-                continue
-            path = local(root, f"extra/{folder.name}/index.json")
-            if not path.exists():
-                continue
-            packet = load_object(path)
-            pages = packet.get("sheets") or packet["frames"]
-            for page in pages:
-                if not page.get("file"):
-                    continue
-                name = f"extra/{folder.name}/{page['file']}"
-                if name not in seen:
-                    extra_picture(root, name, data, indexes)
-                    extras.append(name)
     return budget.comparison(data["viewing"], data["findings"] + data["new_findings"],
-                             data["changes"], seen, limit, extras)
+                             data["changes"], seen)
 
 
 def write(data, out):

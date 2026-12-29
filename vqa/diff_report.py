@@ -274,6 +274,8 @@ def brief(data, handoff):
                      "两份文件内容完全相同，请核对是否选对版本。")
     if speech_only(data):
         lines[0] = ("Picture not reviewed. " if en else "画面没审。") + lines[0]
+    else:
+        lines[0] = ("Changes only, not a full review. " if en else "仅复查改动，未审全片。") + lines[0]
     spoken = set()
     for row in sorted(old + fresh, key=lambda r: r["status"] in ("fixed", "dismissed")):
         group = row.get("measurement_group")

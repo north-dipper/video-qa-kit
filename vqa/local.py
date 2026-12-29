@@ -96,20 +96,9 @@ class Changes:
             w, h = max(1, round(t.width*.4)), max(1, round(t.height*.4))
             left = min(t.width-w, max(0, round(x*t.width/32 - w/2)))
             top = min(t.height-h, max(0, round(y*t.height/18 - h/2)))
-            result.append(dict(id=f"spot:{len(result)+1}", kind=kind, frame=n, frames=[n-1, n, n+1],
+            result.append(dict(kind=kind, frame=n, frames=[n-1, n, n+1],
                                time=round(float(t.times[n]), 9), crop=[left, top, w, h],
                                contrast=round(score, 2)))
             if len(result) == limit:
                 break
         return result
-
-
-def prioritize(signals, chosen, limit, add):
-    """Charge only new frames, keep at least half the remaining slots for regular cues."""
-    allowance = (limit-len(chosen)) // 2
-    for signal in signals:
-        cost = sum(n not in chosen for n in signal["frames"])
-        if cost <= allowance:
-            for n in signal["frames"]:
-                add(n, f"局部突变候选 {signal['id']}")
-            allowance -= cost

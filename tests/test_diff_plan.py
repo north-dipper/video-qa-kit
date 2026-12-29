@@ -34,6 +34,56 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(p.returncode, 0 if ok else 1, p.stderr)
         return p
 
+    def test_numbered_cuts_use_live_records_and_keep_history(self):
+        project = self.root / "numbered"
+        project.mkdir()
+        old, new, last = [project / f"two words-v{n:02d}.mp4" for n in [8,9,10]]
+        for src, dest in [(self.flash, old), (self.base, new), (self.detail, last)]:
+            dest.write_bytes(src.read_bytes())
+        run = self.cli("review",old)
+        original = project / (old.name+".vqa")
+        findings = json.loads((original/"report.json").read_bytes())["findings"]
+        key = next(r["id"] for r in findings if r["type"]=="flash_frame")
+        self.assertIn(key,run.stdout)
+        self.cli("record",original,"--source","engineering","--seen","1-2",
+                 "--fix",key.split(":")[1],"Review the brief white exposure")
+        self.cli("review",new)
+        second = project / (new.name+".vqa")
+        data = json.loads((second/"diff.json").read_bytes())
+        flash = next(r for r in data["findings"] if r["type"]=="flash_frame")
+        self.assertEqual(flash["reported_by"],"engineering")
+        self.assertEqual(flash["reason"],"Review the brief white exposure")
+        self.cli("review",last,"--lang","en")
+        third = project / (last.name+".vqa")
+        self.assertEqual(len(json.loads((third/"issues.json").read_bytes())["history"]),2)
+        self.assertIn("Across 3 cuts",(third/"brief.txt").read_text(encoding="utf-8"))
+        self.cli("review",new,"--out",project/"independent")
+        self.assertTrue((project/"independent/report.html").is_file())
+        self.cli("review",new,ok=False)
+        self.assertEqual(json.loads((second/"diff.json").read_bytes()),data)
+
+    def test_no_guessing_across_projects_or_changed_files(self):
+        project = self.root / "unrelated"
+        project.mkdir()
+        old, new, other = [project / name for name in ("v1.mp4","v2.mp4","else-v2.mp4")]
+        old.write_bytes(self.flash.read_bytes())
+        new.write_bytes(self.detail.read_bytes())
+        other.write_bytes(self.base.read_bytes())
+        self.cli("review",old,"--mode","local")
+        self.cli("review",other,"--mode","local")
+        self.assertTrue((project/"else-v2.mp4.vqa/report.html").is_file())
+        self.cli("diff",old,other,"--out",project/"paired")
+        data = json.loads((project/"paired/diff.json").read_bytes())
+        self.assertIn("flash_frame",[r["type"] for r in data["findings"]])
+        old.write_bytes(self.base.read_bytes())
+        self.assertIn("different old video", self.cli("review",new,ok=False).stderr)
+        self.assertFalse(list((project/"v2.mp4.vqa").iterdir()))
+        old.unlink()
+        self.assertIn("missing", self.cli("review",new,ok=False).stderr)
+        for label in ["v9", "v09"]:
+            (project/(label+".mp4.vqa")).mkdir()
+        self.assertIn("Two earlier reports",self.cli("review",project/"v10.mp4",ok=False).stderr)
+
     def test_reject_type_typo_before_comparison(self):
         path = self.root / "typo.json"
         path.write_text('[{"type":"black_frame","frame":11}]')
@@ -60,12 +110,7 @@ class ReviewTests(unittest.TestCase):
         self.cli("record", folder, *args, "--seen", other, "--evidence", other, ok=False)
         self.cli("record", folder, *args, "--seen", "../x.png", "--evidence", "../x.png", ok=False)
         self.assertFalse((folder/"review.json").exists())
-        self.cli("record", folder, *args, "--seen", file, "--evidence", file)
-        self.cli("queue", folder, "--out", folder/"batch", "--limit", 1)
-        batch = json.loads((folder/"batch/queue.json").read_bytes())
-        self.assertEqual(batch["viewed"], 1)
-        self.assertEqual(batch["left"], 19)
-        self.assertNotIn(file, [x["path"] for x in batch["next"]])
+        self.cli("record", folder, *args, "--seen", file)
         original = (folder/"review.json").read_bytes()
         self.cli("record", folder, *args, "--evidence", file, ok=False)
         self.assertEqual(original, (folder/"review.json").read_bytes())
@@ -98,9 +143,6 @@ class ReviewTests(unittest.TestCase):
         v1, v2, v3 = movies
         a, b = self.root/"first-diff", self.root/"next-diff"
         self.cli("review", v1, "--out", self.root/"source")
-        initial = json.loads((self.root/"source/plan.json").read_bytes())
-        self.assertEqual(initial["overview"], [0, 25, 48])
-        self.cli("focus", v1, "--work", self.root/"source")
         self.cli("diff", v1, v2, "--issues", self.root/"source/report.json", "--out", a)
         comparison = json.loads((a/"diff.json").read_bytes())
         self.assertEqual(comparison["findings"][0]["status"], "fixed")
@@ -113,7 +155,7 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual((event["type"], event["frames"]), ("black_frames", list(range(43, 49))))
         self.cli("diff", v1, v3, "--issues", a/"issues.json", "--out", self.root/"stale", ok=False)
         self.cli("diff", v2, v3, "--issues", a/"diff.json", "--out", self.root/"wrong-file", ok=False)
-        self.cli("diff", v2, v3, "--issues", a/"issues.json", "--out", b, "--max-images", 5)
+        self.cli("diff", v2, v3, "--issues", a/"issues.json", "--out", b)
         self.assertEqual(json.loads((b/"issues.json").read_bytes())["issues"], [])
         self.assertEqual(json.loads((b/"diff.json").read_bytes())["findings"][0]["status"], "fixed")
         summary = (b/"brief.txt").read_text(encoding="utf-8")
@@ -123,18 +165,13 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(summary.count("闪白"), 1)
         self.assertEqual(json.loads((b/"issues.json").read_bytes())["history"][0]["added"], ["black_frames"])
         self.assertNotIn("淡入淡出", summary)
-        # Six pairs would exceed the five-image allowance. Verify the same
+        # Verify all six points of the same
         # measurement from a single indexed sheet of the corrected cut.
         self.assertEqual(len(json.loads((b/"diff.json").read_bytes())["findings"][0]["points"]), 6)
         extra = "extra/recheck/sheet-001.png"
         self.cli("frames", v3, "--frames", "42-49", "--sheet", 4, "--no-stills", "--out", b/"extra/recheck")
-        batch = json.loads(self.cli("queue", b, "--limit", 1).stdout)
-        self.assertEqual(batch["next"], [dict(path=extra, reason="extra")])
         self.cli("record", b, "--source", "ai:test", "--seen", extra, "--issue", "issue:1",
                  "--verdict", "fixed", "--evidence", extra, "--reason", "All six frames have returned.")
-        after = json.loads(self.cli("queue", b).stdout)
-        self.assertEqual((after["viewed"], after["left"]), (1, 4))
-        self.assertFalse(after["next"])
         self.cli("report", b)
         reviewed = json.loads((b/"final/diff.json").read_bytes())
         self.assertEqual(reviewed["findings"][0]["review_evidence"], [extra])
@@ -255,50 +292,7 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(len(handoff["unmapped"]), 1)
         self.assertNotIn("frames", handoff["issues"][0])
 
-    def test_plan_budget_context_and_round_trip(self):
-        timeline = self.root / "events.json"
-        timeline.write_text(json.dumps([dict(name="turn", start=.1, end=1.7,
-                                            events=[dict(kind="switch", t=1.231)])]))
-        plan = self.root / "plan.json"
-        self.cli("plan", self.detail, "--timeline", timeline, "--budget", 9, "--out", plan)
-        data = json.loads(plan.read_text())
-        self.assertEqual(data["allocation"], "balanced")
-        legacy = self.root / "legacy.json"
-        self.cli("plan", self.detail, "--timeline", timeline, "--budget", 9,
-                 "--allocation", "legacy", "--out", legacy)
-        old = json.loads(legacy.read_text())
-        self.assertEqual(old["allocation"], "legacy")
-        self.assertEqual(old["overview"], data["overview"])
-        ns = [f["frame"] for f in data["frames"]]
-        self.assertEqual(len(ns), 9)
-        self.assertEqual(ns, sorted(set(ns)))
-        self.assertTrue(all(f["reasons"] for f in data["frames"]))
-        self.assertTrue({0, 24, 48, 29, 30, 31} <= set(ns))
-        out = self.root / "stills"
-        self.cli("frames", self.detail, "--frames", data["frames_arg"], "--out", out)
-        self.assertEqual([f["frame"] for f in json.loads((out/"index.json").read_text())["frames"]], ns)
-        for part in ("overview", "detail"):
-            folder = self.root / part
-            self.cli("frames", self.detail, "--plan", plan, "--part", part,
-                     "--sheet", 3, "--no-stills", "--out", folder)
-            seen = json.loads((folder / "index.json").read_text())
-            expected = [n for n in ns if (n in data["overview"]) == (part == "overview")]
-            self.assertEqual([x["frame"] for x in seen["frames"]], expected)
-        self.cli("frames", self.base, "--plan", plan, "--out", self.root / "wrong", ok=False)
-        self.cli("plan", self.base, "--budget", 1, "--out", plan, ok=False)
-        self.assertEqual(data, json.loads(plan.read_text()))
-
-    def test_reject_stale_issue_report_and_invalid_timeline(self):
+    def test_reject_stale_issue_report(self):
         request = self.root / "bad.json"
         request.write_text(json.dumps({"sha256": "oldfile", "findings": [{"frame": 1}]}))
         self.cli("diff", self.base, self.detail, "--issues", request, "--out", self.root/"bad", ok=False)
-        request.write_text('[{"name":"past end","start":0,"end":3.5}]')
-        self.cli("plan", self.base, "--timeline", request, "--out", self.root/"no.json", ok=False)
-        self.assertFalse((self.root/"no.json").exists())
-
-    def test_tiny_and_oversized_budgets(self):
-        for budget, count in ((1, 1), (100, 24)):
-            out = self.root / f"budget-{budget}.json"
-            self.cli("plan", self.slower, "--budget", budget, "--out", out)
-            plan = json.loads(out.read_text())
-            self.assertEqual(len(set(x["frame"] for x in plan["frames"])), count)

@@ -131,8 +131,7 @@ class RevisionCLI(unittest.TestCase):
     def test_record_fixed_and_carry_through_next_revision(self):
         work,changes,again = [self.root/k for k in ("first","second","third")]
         self.call("review",self.clip,*self.opts,"--script",self.script,"--subtitles",self.old,"--out",work)
-        self.call("record",work,"--source","engineering","--measured","--probe","probe:1","probe:2",
-                  "--action","fix","--reason","One adjustment")
+        self.call("record",work,"--source","engineering","--measured","--fix","1,2","One adjustment")
         self.call("report",work)
         for name in ("report.md","report.html","brief.txt"):
             self.assertEqual((work/"final"/name).read_text(encoding="utf-8").count("One adjustment"),1)
@@ -182,8 +181,7 @@ class RevisionCLI(unittest.TestCase):
         work = self.root/"audio"
         self.call("review",self.clip,*self.opts,"--subtitles",self.old,
                   "--target-lufs","-16","--out",work)
-        self.call("record",work,"--source","engineering","--measured","--probe","probe:1",
-                  "--action","decide","--status","unconfirmed","--reason","Check timing")
+        self.call("record",work,"--source","engineering","--measured","--decide","1","Check timing")
         self.call("record",work,"--unchecked","audio_visual_events：没有试听")
         self.call("report",work)
         note = (work/"final/brief.txt").read_text(encoding="utf-8")

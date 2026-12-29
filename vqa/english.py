@@ -2,7 +2,7 @@
 from . import narration, speech
 
 LABELS = dict(decode="full decode", frame_count="frame count", timestamps="timestamps",
-              planned_frames="planned frames not yet viewed in full", focus_pass="detail pass",
+              planned_frames="frames not yet viewed in full",
               unexpected_insert="unexpected footage",
               timestamp_order="out-of-order timestamp", timestamp_gap="timestamp gap",
               duplicate_frame="duplicate frames", dropped_frame="missing frames",
@@ -49,9 +49,6 @@ def summary(data):
     if rows:
         first = next((r for r in rows if r.get("priority") == "high"), rows[0])
         return f"To review ({len(rows)})", f"At {first['segment'][0]:g} s. {first['reason']}"
-    for row in data["suspects"]:
-        if row["outcome"] == "pending":
-            return "Open questions", row["observation"]
     if "reviewer" not in data:
         return "Technical scan complete", "No alerts. Visual content still needs review."
     if not data["approval_blockers"]:
@@ -83,15 +80,10 @@ def coverage(data):
     elif u and u["mode"] != "speech":
         p = u["primary"]
         lines.append(f"{u['mode'].capitalize()} review. {p['images']} of {p['limit']} images logged, {p['left']} left.")
-        if u["peer"]["limit"]:
-            lines.append(f"Peer images {u['peer']['images']} of {u['peer']['limit']}.")
         if u["over"]:
             lines.append(f"Over budget by {u['over']} images.")
-    if "peer" in data:
-        peer = data["peer"]
-        lines.append(("Peer agreed. " if peer["agree"] else "Peer disagreed. ") + peer["note"])
-    if c["budget"] is not None:
-        lines.append(f"Frame budget {c['budget']}, planned {c['planned']}, exported {c['exported']}.")
+    if c["planned"] is not None:
+        lines.append(f"Selected {c['planned']} frames, exported {c['exported']}.")
     if "reviewer" in data:
         actor = data["reviewer"]
         if not u or u["mode"] != "speech":

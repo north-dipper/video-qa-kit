@@ -10,7 +10,8 @@ import tempfile
 import unittest
 
 from vqa.media import FFmpeg
-from vqa.records import gaps, ranges
+from vqa.records import ranges
+from vqa.report import template
 
 
 def read(path):
@@ -61,7 +62,7 @@ class Workflow(unittest.TestCase):
                                    (cls.clean, "320x180", ""), (cls.tall, "180x320", "")]:
             ff.run("-f", "lavfi", "-i", f"testsrc2=size={size}:rate=24:duration=4{extra}",
                    "-threads", 2, "-c:v", "libx264", "-crf", 12, video)
-        cls.cli("review", cls.flash, "--visual-only", "--budget", 13, "--out", cls.root/"packet")
+        cls.cli("review", cls.flash, "--out", cls.root/"packet")
         cls.cli("review", cls.clean, "--out", cls.root/"good")
         cls.cli("review", cls.tall, "--out", cls.root/"vertical")
 
@@ -77,7 +78,7 @@ class Workflow(unittest.TestCase):
         self.work = self.root / self._testMethodName
         shutil.copytree(self.root/"packet", self.work)
         self.report = read(self.work/"report.json")
-        self.template = read(self.work/"review.template.json")
+        self.template = template(self.report["sha256"])
         self.proof = self.report["findings"][0]["evidence"]
 
     def submit(self, data, dest="final", code=0, flags=()):
@@ -114,7 +115,7 @@ class Workflow(unittest.TestCase):
         self.assertIn('Video QA Kit<span>审片单</span>', html)
         self.assertEqual(self.report["decision"], "review")
         self.assertEqual(self.report["coverage"]["viewed"], 0)
-        self.assertEqual(self.report["coverage"]["exported"], 4)
+        self.assertEqual(self.report["coverage"]["exported"], 96)
         self.assertEqual(self.report["findings"][0]["frames"], [30])
         self.assertIn("visual_semantics", self.report["unchecked"])
         self.assertEqual(read(self.root/"good/report.json")["decision"], "review")
@@ -171,13 +172,11 @@ class Workflow(unittest.TestCase):
         decision = dict(self.template, source="human", checked=["visual_semantics"],
                         seen=first + self.proof, approve=True,
                         dismissed=[dict(target="probe:1", reason="A planned white transition.", evidence=self.proof)])
-        self.submit(decision, "overview-only", code=1)
-        self.cli("focus", self.flash, "--work", self.work)
-        decision["seen"] += ["second/" + x["file"] for x in read(self.work/"second/index.json")["sheets"]]
+        self.submit(dict(decision, seen=first[:-1]+self.proof), "incomplete", code=1)
         out = self.submit(decision, flags=["--require-ready"])
         report = read(out/"report.json")
         self.assertEqual(report["decision"], "ready")
-        self.assertIn("本次是抽查", (out/"brief.txt").read_text(encoding="utf-8").splitlines()[0])
+        self.assertIn("复核通过", (out/"brief.txt").read_text(encoding="utf-8").splitlines()[0])
         self.assertNotIn("未查项目见", (out/"brief.txt").read_text(encoding="utf-8"))
         self.assertEqual(report["findings"], [])
         self.assertEqual(report["dismissed"][0]["target"], "probe:1")
@@ -210,44 +209,20 @@ class Workflow(unittest.TestCase):
             bad = dict(data, findings=[dict(data["findings"][0], **patch)])
             self.submit(bad, f"item{i}", code=1)
 
-    def test_context_reuses_overview_and_records_gaps(self):
-        q = dict(id="sign", frames=[24,48], search=[24,48],
-                 crop=[24,8,64,80], observation="A change here.")
-        write(self.work/"suspects-1.json", [q])
-        self.cli("focus", self.flash, "--work", self.work)
-        first = set(read(self.work/"plan.json")["overview"])
-        more = read(self.work/"second/index.json")
-        detail = {r["frame"] for r in more["frames"]}
-        self.assertFalse(first & detail)
-        self.assertEqual(len(detail | first), 13)
-        group, = more["contexts"]
-        self.assertEqual(group["crop"], q["crop"])
-        self.assertTrue({23,24,25,47,48,49} <= set(group["frames"]) <= first|detail)
-        self.assertEqual([n for page in group["sheets"] for n in page["frames"]], group["frames"])
-        self.cli("report", self.work)
-        result = read(self.work/"final/report.json")
-        item = result["suspects"][0]
-        self.assertEqual(item["outcome"], "pending")
-        self.assertIn("suspect:sign", result["unchecked"])
-        self.assertEqual(item["unviewed_ranges"], [[24,48]])
-        self.assertEqual(item["unexported_ranges"], item["unplanned_ranges"])
-        self.assertTrue(item["unplanned_ranges"])
-        self.assert_portable(self.work/"final")
-        self.cli("focus", self.flash, "--work", self.work, code=1)
-        data = self.review_item()
-        data["seen"] = item["context"] + self.proof
-        data["findings"][0].update(addresses=["probe:1","suspect:sign"], evidence=data["seen"])
-        out = self.submit(data, "merged")
-        merged = read(out/"report.json")
-        self.assertEqual(merged["suspects"][0]["outcome"], "review:1")
-        self.assertEqual(merged["suspects"][0]["unviewed_ranges"], item["unplanned_ranges"])
-        self.assertEqual(merged["coverage"]["viewed"], len(set(group["frames"])|{29,30,31}))
-
-    def test_focus_wrong_video_and_bad_crop_leave_no_artifacts(self):
-        self.cli("focus", self.clean, "--work", self.work, code=1)
-        write(self.work/"suspects-1.json", [dict(id="../x", frames=[24], crop=[0,0,400,200])])
-        self.cli("focus", self.flash, "--work", self.work, code=1)
-        self.assertEqual(list((self.work/"second").iterdir()), [])
+    def test_cropped_frame_does_not_replace_a_whole_view(self):
+        w = self.work
+        self.cli("frames", self.flash, "--frames", "80-95", "--crop", "1,2,40,120",
+                 "--sheet", 4, "--no-stills", "--out", w/"extra/partial")
+        attempt = ["record",w,"--source","human","--checked","visual_semantics",
+                   "--seen","1-5","extra/partial/sheet-001.png","--dismiss","1","planned"]
+        self.cli(*attempt,"--approve",code=1)
+        self.assertFalse((w/"review.json").exists())
+        self.cli(*attempt)
+        self.cli("report",w)
+        data = read(w/"final/report.json")
+        self.assertEqual(data["coverage"]["full_frames"],80)
+        self.assertEqual(data["coverage"]["crop_only"],16)
+        self.assertIn("80", (w/"final/brief.txt").read_text().splitlines()[0])
 
     def test_tall_crop_and_extra_frames(self):
         vertical = self.root/"vertical"
@@ -278,33 +253,20 @@ class Workflow(unittest.TestCase):
         self.cli("report", self.work, code=1)
         self.assertEqual(list((self.work/"final").iterdir()), [])
 
-    def test_probe_directory_and_tiny_budget(self):
-        small = self.work/"small"
-        self.cli("review", self.flash, "--budget", 1, "--out", small)
-        self.cli("focus", self.flash, "--work", small)
-        self.assertEqual(read(small/"second/index.json")["frames"], [])
-        self.cli("report", self.work/"probe")
-        self.assert_portable(self.work/"probe/final")
-        self.assertEqual(read(self.work/"probe/final/report.json")["decision"], "review")
-
-    def test_inclusive_missing_runs(self):
+    def test_inclusive_ranges(self):
         self.assertEqual(ranges([6,2,3,9,6]), [[2,3],[6,6],[9,9]])
-        self.assertEqual(gaps(2, 9, [0, 2, 3, 6, 7, 9, 10]), [[4,5],[8,8]])
-        self.assertEqual(gaps(0, 10**9, {0, 10**9}), [[1, 10**9-1]])
 
     def test_sound_candidate_and_listening_receipt(self):
         self.work = self.work/"with-sound"
-        self.cli("review", self.sound, "--visual-only", "--out", self.work)
+        self.cli("review", self.sound, "--out", self.work)
         report = read(self.work/"report.json")
         self.assert_portable(self.work)
         item, = report["findings"]
         self.assertEqual(item["type"], "silence")
         wav, = item["evidence"]
         self.assertTrue(wav.endswith(".wav"))
-        self.cli("focus", self.sound, "--work", self.work)
-        detail = ["second/" + x["file"] for x in read(self.work/"second/index.json")["sheets"]]
-        data = dict(read(self.work/"review.template.json"), source="human",
-                    checked=["visual_semantics", "audio_visual_events"], seen=report["overview"]+detail,
+        data = dict(template(report["sha256"]), source="human",
+                    checked=["visual_semantics", "audio_visual_events"], seen=report["overview"],
                     heard=[wav], approve=True, dismissed=[dict(target=item["id"], evidence=[wav],
                                                              reason="Silent test pattern.")])
         self.submit(data, "only-an-excerpt", code=1)
@@ -332,22 +294,17 @@ class Workflow(unittest.TestCase):
             asset.write_bytes(original)
 
     def test_record_uses_event_frames_and_cannot_invent_views(self):
-        folder = self.work/"limited"
-        self.cli("review", self.flash, "--mode", "quick", "--max-images", 2, "--out", folder)
-        self.cli("focus", self.flash, "--work", folder)
-        first, event = json.loads(self.cli("queue", folder).stdout)["next"]
-        self.assertEqual(event["reason"], "probe:1")
-        self.assertEqual(read(folder/"second/index.json")["events"][0]["sheets"][0]["frames"], [29,30,31])
-        self.cli("record", folder, "--source", "human", "--seen", first["path"])
+        folder = self.work
+        self.cli("record",folder,"--source","human","--seen","1")
         receipt = folder/"review.json"
         old = receipt.read_bytes()
-        decision = ["--probe", "probe:1", "--action", "fix", "--reason", "Interrupted motion",
-                    "--evidence", event["path"]]
-        for invalid in (decision, ["--seen", "../x.png"], ["--source", "ai:test"]):
+        decision = ["--fix","1","Interrupted motion"]
+        for invalid in (decision, ["--seen", "../x.png"], ["--source", "ai:test"],
+                        ["--seen","7"], ["--seen","0-6"], ["--seen","6-2"],
+                        ["--seen","2","--fix","1","ok","--dismiss","1","conflict"]):
             self.cli("record", folder, *invalid, code=1)
             self.assertEqual(receipt.read_bytes(), old)
-        self.cli("record", folder, "--seen", event["path"], *decision)
-        self.assertFalse(json.loads(self.cli("queue", folder).stdout)["next"])
+        self.cli("record", folder, "--seen","2", *decision)
         self.cli("record", folder, *decision, code=1)
         self.cli("report", folder, "--require-ready", code=3)
         result = read(folder/"final/report.json")
@@ -362,15 +319,14 @@ class Workflow(unittest.TestCase):
         self.cli("review", self.sound, "--out", folder, "--lang", "en")
         audio = read(folder/"report.json")["findings"][0]["evidence"][0]
         self.cli("record", folder, "--source", "human", "--heard", audio,
-                 "--probe", "probe:1", "--reason", "Unexpected gap", "--action", "fix", "--evidence", audio)
+                 "--fix", "1", "Unexpected gap")
         self.cli("report", folder)
         out = read(folder/"final/report.json")
         self.assertEqual(out["lang"], "en")
         self.assertEqual(out["findings"][0]["frames"], [])
         self.assertNotIn("source", out["reviewer"]["heard"])
         self.cli("record", self.work, "--source", "human", "--seen", *self.proof,
-                 "--probe", "probe:1", "--reason", "Matches storyboard", "--action", "dismiss",
-                 "--evidence", *self.proof)
+                 "--dismiss", "1", "Matches storyboard")
         self.cli("report", self.work, "--require-ready", code=3)
         out = read(self.work/"final/report.json")
         self.assertEqual(out["findings"], [])
@@ -386,14 +342,14 @@ class Workflow(unittest.TestCase):
         error = self.cli("record", w, *args, "--frames", 30, code=1)
         self.assertIn("frame 30", error.stderr)
         self.assertIn("probe/frame-00000030.png", error.stderr)
-        self.cli("record", w, *args, "--frames", 24, "--status", "unconfirmed", code=1)
+        self.cli("record", w, *args, "--frames", 4, "--status", "unconfirmed", code=1)
         self.assertEqual((w/"review.json").read_bytes(), original)
-        self.cli("record", w, *args, "--frames", 24, 48, "--confidence", "high")
+        self.cli("record", w, *args, "--frames", 4, 8, "--confidence", "high")
         self.cli("report", w)
         item = read(w/"final/report.json")["findings"][0]
         self.assertEqual(item["type"], "mirrored_segment")
-        self.assertEqual(item["frames"], [24, 48])
-        self.assertEqual(item["segment"], [1, 49/24])
+        self.assertEqual(item["frames"], [4, 8])
+        self.assertEqual(item["segment"], [4/24, 9/24])
         self.assertEqual(item["addresses"], [])
         self.assertEqual(item["confidence"], "high")
 
@@ -401,13 +357,12 @@ class Workflow(unittest.TestCase):
         w = self.work
         page = self.report["overview"][0]
         args = ("--source", "human", "--seen", page)
-        wrong = self.cli("record", w, *args, "--target", "probe:1", "--action", "fix",
-                         "--evidence", page, "--reason", "test", code=1)
-        self.assertIn("--probe probe:1", wrong.stderr)
+        wrong = self.cli("record",w,*args,"--fix","2","wrong number",code=1)
+        self.assertIn("Unknown event",wrong.stderr)
         self.assertFalse((w/"review.json").exists())
         self.assertIn("Added this time: views 1", self.cli("record", w, *args).stdout)
         again = self.cli("record", w, *args, "--type", "unexpected_insert", "--subject", "Color bars",
-                         "--frames", 24, "--reason", "Test pattern", "--action", "fix", "--evidence", page)
+                         "--frames", 4, "--reason", "Test pattern", "--action", "fix", "--evidence", page)
         self.assertIn("Added this time: views 0", again.stdout)
         self.assertIn("Total: views 1", again.stdout)
         self.cli("diff", self.flash, self.clean, "--issues", w, "--out", w/"live")
@@ -429,32 +384,13 @@ class Workflow(unittest.TestCase):
         self.assertEqual(len(data["findings"]), 4)
         self.assertIn("第48帧", rows[1]["reason"])
 
-    def test_cli_suspect_resolution_and_explicit_approval(self):
+    def test_no_partial_approval_and_no_edits_after_approval(self):
         w = self.work
-        write(w/"suspects-1.json", [dict(id="one", frames=[24]), dict(id="two", frames=[24])])
-        self.cli("focus", self.flash, "--work", w)
-        page = "second/context-001-001.png"
-        self.cli("record", w, "--source", "human", "--seen", page, *self.report["overview"],
-                 "--target", "suspect:one", "suspect:two", "--action", "dismiss",
-                 "--reason", "Same object", "--evidence", page, "--checked", "visual_semantics")
-        self.cli("record", w, "--approve", code=1)
-        self.cli("record", w, "--probe", "probe:1", "--action", "dismiss",
-                 "--reason", "Scripted flash", "--seen", *self.proof, "--evidence", *self.proof)
-        self.cli("record", w, "--approve", code=1)
-        self.cli("report", w, "--out", w/"partial", "--require-ready", code=3)
-        partial = (w/"partial/brief.txt").read_text(encoding="utf-8")
-        self.assertIn("抽查未完", partial.splitlines()[0])
-        self.assertNotIn("只差您点头", partial)
-        self.cli("record", w, "--seen", *["second/"+x["file"] for x in read(w/"second/index.json")["sheets"]])
-        self.cli("report", w, "--require-ready", code=3)
-        spoken = (w/"final/brief.txt").read_text(encoding="utf-8")
-        self.assertIn("未发现需改项", spoken)
-        self.assertIn("只差您点头", spoken)
-        self.assertIn("1.25 秒的闪白", spoken)
-        self.assertIn("Scripted flash", spoken)
-        self.assertIn("Same object", spoken)
-        self.assertIn("逐帧平均亮度", (w/"final/report.html").read_text(encoding="utf-8"))
-        self.cli("record", w, "--approve")
+        args = ["record",w,"--source","human","--checked","visual_semantics",
+                "--dismiss","1","Planned flash","--approve","--seen"]
+        self.cli(*args,"1-5",code=1)
+        self.assertFalse((w/"review.json").exists())
+        self.cli(*args,"1-6")
         self.cli("report", w, "--out", w/"approved", "--require-ready")
         self.assertTrue(read(w/"approved/report.json")["reviewer"]["approve"])
         self.cli("record", w, "--checked", "visual_semantics", code=1)
@@ -553,28 +489,20 @@ class Workflow(unittest.TestCase):
         ff.run("-i", clean, "-filter_complex",
                "[0:v]split[a][b];[a][b]freezeframes=first=61:last=72:replace=60[v]",
                "-map","[v]","-map","0:a","-c:a","copy","-c:v","libx264","-g",1,"-threads",1,"-crf",15,held)
-        self.cli("review",held,"--out",w,"--max-images",10)
-        self.cli("focus",held,"--work",w)
-        q = json.loads(self.cli("queue",w).stdout)
-        views = [row["path"] for row in q["next"]]
-        self.assertLessEqual(len(views),10)
-        self.cli("record",w,"--source","human","--seen",*views,
-                 "--probe","probe:1","--target","spot:1","--action","fix",
-                 "--reason","Hold and jump","--evidence",*views)
+        self.cli("review",held,"--out",w)
+        self.cli("record",w,"--source","human","--seen","1-6","--fix","1","Frozen image")
+        self.cli("record",w,"--type","motion_jump","--subject","Jump",
+                 "--frames",72,73,74,"--action","fix","--reason","Motion broke at the end")
         self.cli("report",w)
         report = read(w/"final/report.json")
         self.assertEqual(report["coverage"]["planned_full"],96)
-        finding, = report["findings"]
-        self.assertEqual(finding["addresses"], ["probe:1","spot:1"])
-        self.assertIn(73, finding["frames"])
-        self.assertTrue(finding["linked_visual"])
-        self.assertEqual(finding["linked_frames"], [72,73,74])
+        self.assertIn("motion_jump", [r["type"] for r in report["findings"]])
         diff = self.work/"repaired"
         self.cli("diff",held,clean,"--issues",w,"--out",diff)
         data = read(diff/"diff.json")
-        self.assertEqual(data["findings"][0]["status"], "unconfirmed")
-        points = {point["old_frame"] for point in data["findings"][0]["points"]}
-        self.assertTrue({72,73,74} <= points)
+        jump, = [r for r in data["findings"] if r["type"]=="motion_jump"]
+        self.assertEqual(jump["status"], "unconfirmed")
+        self.assertEqual({p["old_frame"] for p in jump["points"]}, {72,73,74})
         self.assertEqual(data["audio"]["state"], "unchanged")
         self.assertIn("没有试听记录", (diff/"brief.txt").read_text(encoding="utf-8"))
 
@@ -595,7 +523,5 @@ class Workflow(unittest.TestCase):
         skill = self.work/"video-review"
         self.cli("skill", "--out", skill)
         self.assertTrue((skill/"SKILL.md").is_file())
-        self.assertTrue((skill/"report-format.md").is_file())
-        self.assertTrue((skill/"field-guide.md").is_file())
-        self.assertTrue((skill/"questions/occlusion.md").is_file())
+        self.assertEqual(list(skill.iterdir()),[skill/"SKILL.md"])
         self.cli("skill", "--out", skill, code=1)

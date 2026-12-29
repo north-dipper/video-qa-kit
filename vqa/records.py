@@ -82,18 +82,6 @@ def ranges(ns):
     return result
 
 
-def gaps(a, b, frames):
-    """Inclusive runs of missing numbers. Never expand the source duration."""
-    result = []
-    for n in sorted(f for f in frames if a <= f <= b):
-        if n > a:
-            result.append([a, n-1])
-        a = n + 1
-    if a <= b:
-        result.append([a, b])
-    return result
-
-
 class Packet:
     """A single source, its detector candidates and its indexed review media."""
 
@@ -112,21 +100,9 @@ class Packet:
         if type(self.count) is not int or self.count < 1 or seconds(self.video["end_s"]) <= 0:
             raise ValueError("Invalid video metadata")
         self.assets = {}
-        self.tiles = {}
         self.overview = []
-        self.detail = []
-        self.contexts = {}
-        self.events = {}
         self.selections = {}
         self.times = {}
-        self.suspects = {}
-        self.signals = {}
-        for signal in array(self.probe.get("signals", []), "signals"):
-            ns = numbers(signal["frames"], self.count)
-            if (len(ns) != 3 or ns != [signal["frame"]-1, signal["frame"], signal["frame"]+1]
-                    or signal["id"] != f"spot:{len(self.signals)+1}"):
-                raise ValueError("Invalid local change candidate")
-            self.signals[signal["id"]] = signal
         self.plan = {}
         self.candidates = {}
         prefix = names[0][:-len("findings.json")]
@@ -146,17 +122,14 @@ class Packet:
                     start = seconds(row["audio_start_s"])
                     self.assets[key]["segment"] = [start, min(start+6, seconds(row["segment"][1])+.5)]
             self.candidates[candidate["id"]] = candidate
-        for folder in ("first", "second"):
-            if local(self.root, folder + "/index.json").exists():
-                self.read_index(folder)
+        if local(self.root, "first/index.json").exists():
+            self.read_index("first")
         extra = local(self.root, "extra")
         if extra.is_dir():
             for path in sorted(extra.iterdir()):
                 if not path.is_symlink() and path.is_dir() and (path / "index.json").exists():
                     self.read_index("extra/" + path.name)
         self.read_plan()
-        if self.plan and not self.selections.get("first") and self.plan.get("followups"):
-            raise ValueError("A follow-up plan requires its overview index")
 
     def register(self, prefix, name, ns, *, crop=None, hashes=None):
         if not isinstance(name, str) or not re.fullmatch(r"[\w-]+\.(png|wav|mp4)", name):
@@ -219,48 +192,11 @@ class Packet:
             if type(page.get("columns")) is not int or not 1 <= page["columns"] <= 12 or not page["frames"]:
                 raise ValueError("Invalid contact sheet layout")
             self.assets[key]["columns"] = page["columns"]
-            if "tiles" in page:
-                tiles = strings(page["tiles"], "tiles")
-                if len(tiles) != len(page["frames"]) or any(not re.fullmatch("[a-f0-9]{64}", s) for s in tiles):
-                    raise ValueError("Invalid contact sheet fingerprints")
-                self.tiles[key] = set(tiles)
             indexed.update(page["frames"])
             if folder == "first":
                 self.overview.append(key)
-            elif folder == "second":
-                self.detail.append(key)
         if indexed != set(frames):
             raise ValueError(f"Media does not cover the frame index in {folder}")
-        for event in array(data.get("events", []), "events"):
-            ident = event["id"]
-            if folder != "second" or ident in self.events or ident not in self.candidates:
-                raise ValueError("Unexpected detector context")
-            keys = [add(page, page["frames"]) for page in event["sheets"]]
-            ns = [n for key in keys for n in self.assets[key]["frames"]]
-            expected = [n for key in self.candidates[ident]["evidence"] for n in self.assets[key]["frames"]]
-            whole = [0, 0, self.video["width"], self.video["height"]]
-            if (not ns or ns != expected or not set(ns) <= indexed | self.selections["first"]
-                    or any(self.assets[key].get("crop") != whole for key in keys)):
-                raise ValueError("Detector context must match planned whole frames")
-            self.events[ident] = keys
-        for c in array(data.get("contexts", []), "contexts"):
-            if folder != "second" or c["id"] in self.contexts:
-                raise ValueError("Unexpected context sheet")
-            keys = [add(page, page["frames"]) for page in c["sheets"]]
-            ns = [n for key in keys for n in self.assets[key]["frames"]]
-            if ns != c["frames"] or not set(ns) <= indexed | self.selections.get("first", set()):
-                raise ValueError("Context sheets must reuse selected frames")
-            self.contexts[c["id"]] = keys
-        for spot in array(data.get("spots", []), "spots"):
-            ident = spot["id"]
-            if folder != "second" or ident not in self.signals:
-                raise ValueError("Unknown spot sheet")
-            keys = [add(page, page["frames"]) for page in spot["sheets"]]
-            ns = [n for key in keys for n in self.assets[key]["frames"]]
-            if (ns != self.signals[ident]["frames"] or not set(ns) <= indexed | self.selections["first"]
-                    or "evidence" in self.signals[ident]):
-                raise ValueError("Spot sheet must cover the selected transition")
-            self.signals[ident]["evidence"] = keys
         for field in ("audio", "clip"):
             if field not in data:
                 continue
@@ -276,38 +212,14 @@ class Packet:
             self.assets[key]["segment"] = [a, b]
 
     def read_plan(self):
-        for name in ("second/plan.json", "plan2.json", "plan.json"):
-            path = local(self.root, name)
-            if path.exists():
-                self.plan = load_object(path)
-                require_hash(self.plan, self.digest, name)
-                break
-        if self.plan:
-            p = self.plan
-            base = set(numbers(p["overview"], self.count))
-            all_frames = numbers([r["frame"] for r in p["frames"]], self.count)
-            if (all_frames != sorted(set(all_frames)) or not base <= set(all_frames)
-                    or type(p["budget"]) is not int or not 0 < len(all_frames) <= p["budget"]):
-                raise ValueError("Invalid selection in plan")
-            for part, wanted in (("first", base), ("second", set(all_frames) - base)):
-                if part in self.selections and self.selections[part] != wanted:
-                    raise ValueError(f"{part} index differs from the frame plan")
-        for name in ("second/suspects.json", "suspects-1.json"):
-            path = local(self.root, name)
-            if path.exists():
-                from .plan import followups, read_suspects
-                entries = read_suspects(path, self.digest)
-                if "first" not in self.selections:
-                    raise ValueError("Suspects need an overview index")
-                checks = followups(entries, self.selections["first"], self.count)
-                if "second" in self.selections and self.plan:
-                    for ident, req in checks.items():
-                        saved = self.plan.get("followups", {}).get(ident)
-                        if not saved or any(saved.get(k) != v for k, v in req.items()):
-                            raise ValueError(f"Suspect not matched in second plan: {ident}")
-                self.suspects = {s["id"]: s for s in entries}
-                break
-        if set(self.plan.get("followups", {})) != set(self.suspects) and "second" in self.selections:
-            raise ValueError("The second plan and saved suspects disagree")
-        if not set(self.contexts) <= set(self.suspects):
-            raise ValueError("Unknown suspect in context index")
+        path = local(self.root, "plan.json")
+        if not path.exists():
+            return
+        self.plan = load_object(path)
+        require_hash(self.plan, self.digest, "Frame index")
+        frames = self.selections.get("first", set())
+        scan = self.plan["scan"]
+        if (not frames or len(frames) != self.plan["count"] or not self.overview
+                or scan["index"] != fingerprint(local(self.root, "first/index.json"))
+                or scan["probe"] != self.probe_hash):
+            raise ValueError("Frame list or scan changed. Start a new review.")

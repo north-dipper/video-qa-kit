@@ -3,12 +3,14 @@ import argparse
 from importlib import metadata
 import math
 import os
+import re
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-from . import __version__, alignment, budget, demo, diff, frames, issues, plan, probe, report, workspace
+from . import __version__, alignment, budget, demo, diff, frames, issues, probe, report, workspace
 from .media import FFmpeg
+from .records import load_object
 
 
 def default_ffmpeg():
@@ -52,36 +54,38 @@ def loudness(value):
     return value
 
 
+class Decision(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        namespace.events = [*namespace.events, (option_string[2:], *values)]
+
+
 def parser():
-    app = argparse.ArgumentParser(prog="vqa", description="Review a local video without uploading it.")
+    app = argparse.ArgumentParser(allow_abbrev=False, prog="vqa", description="Review a local video without uploading it.")
     app.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = app.add_subparsers(required=True)
     for name, fn, description in [
         ("review", workspace.review, "Start here: scan a cut, label overview frames and write an offline report"),
-        ("focus", workspace.focus, "Collect detail frames and context for a review"),
-        ("queue", budget.queue, "List the next pictures within the viewing allowance, without sending them"),
         ("record", report.record, "Log evidence, a new finding, or a decision in a review or diff workspace"),
-        ("peer", budget.peer, "Prepare a pro review with neutral filenames and a separate file map"),
         ("report", report.run, "Merge measured and reviewed findings into HTML, Markdown and JSON"),
         ("demo", demo.run, "Compare a one-frame flash and a sound dropout with a clean cut"),
         ("skill", workspace.skill, "Copy the bundled video-review skill into a new directory"),
         ("align", alignment.run, "Align one sentence per line to local narration"),
         ("probe", probe.run, "Decode and inspect video and audio"),
         ("frames", frames.run, "Extract source frames, a contact sheet, a clip or audio"),
-        ("plan", plan.run, "Pick frames for a review within a fixed budget"),
         ("diff", diff.run, "Compare two cuts and revisit timestamped issues"),
     ]:
-        cmd = sub.add_parser(name, help=description, description=description)
+        cmd = sub.add_parser(name, allow_abbrev=False, help=description, description=description)
         cmd.set_defaults(run=fn)
         if name == "record":
             cmd.add_argument("work", type=Path)
             cmd.add_argument("--source", help="Required initially: human, engineering or ai:MODEL")
             for field in ("seen", "heard", "checked", "unchecked"):
-                cmd.add_argument("--"+field, nargs="+", default=[], help="Append actual "+field+" entries")
-            target = cmd.add_mutually_exclusive_group()
-            target.add_argument("--probe", nargs="+", help="One event such as probe:1, or related IDs with --measured")
-            cmd.add_argument("--target", nargs="+", help="Related suspect:s1 or spot:1 IDs, optionally with --probe")
-            target.add_argument("--issue", nargs="+", help="Diff row ID, e.g. issue:1 or new:1. Multiple IDs with --measured")
+                cmd.add_argument("--"+field, nargs="+", default=[], help="Sheet numbers e.g. 1-3 or actual paths" if field == "seen" else "Append actual "+field+" entries")
+            cmd.set_defaults(events=[])
+            for action in ("fix", "decide", "dismiss"):
+                cmd.add_argument("--"+action, dest="events", nargs=2, action=Decision,
+                                 metavar=("ID", "REASON"), help="Numbered review event, repeat as needed")
+            cmd.add_argument("--issue", nargs="+", help="Comparison row e.g. issue:1 or new:1")
             cmd.add_argument("--verdict", choices=("fixed", "present", "unconfirmed", "dismissed"),
                              help="Reviewer verdict for --issue in a diff workspace")
             cmd.add_argument("--type", choices=issues.TYPES, help="Type of a new finding")
@@ -92,20 +96,18 @@ def parser():
             cmd.add_argument("--status", choices=("present", "unconfirmed"), help="New finding status")
             cmd.add_argument("--confidence", choices=("low", "medium", "high"))
             cmd.add_argument("--approve", action="store_true", help="Explicitly approve a completed single-cut review")
-            cmd.add_argument("--action", choices=("fix", "decide", "dismiss"))
+            cmd.add_argument("--action", choices=("fix", "decide"), help="For a new observation")
             cmd.add_argument("--reason", help="Reviewer observation or counterevidence")
             cmd.add_argument("--evidence", nargs="+", help="Registered files already seen or heard")
             cmd.add_argument("--measured", action="store_true",
-                             help="Cite a measured speech or caption --probe or diff --issue without claiming playback")
+                             help="Cite measured speech or caption events or comparison IDs without claiming playback")
             continue
         if name in ("demo", "probe", "review", "report", "diff"):
             cmd.add_argument("--lang", choices=("zh", "en"), default=None if name == "report" else "zh",
                              help="Report language (default: zh). Reviewer notes stay as written.")
         if name in ("review", "diff"):
             cmd.add_argument("--mode", choices=list(budget.MODES),
-                             default="standard", help="Image allowance: local 0, quick 8, standard 20, deep 40, pro 40 + 8"
-                             + ", speech 0 (captions and audio only, allows records)")
-            cmd.add_argument("--max-images", type=positive_int, help="Lower the image allowance, including peer")
+                             default="visual", help="visual: labelled sheets, local: detector only, speech: audio and external captions")
         if name in ("review", "probe", "diff"):
             pair = name == "diff"
             for flag, doc in [("subtitles", "UTF-8 SRT"), ("script", "Approved UTF-8 text")]:
@@ -118,16 +120,6 @@ def parser():
                              help="Aligned voice and background at mix levels" +
                                   (" for the old cut, then the new cut" if pair else ""))
             cmd.add_argument("--max-cps", type=number, help="Reading speed limit (zh 8, en 17)")
-        if name in ("queue", "peer"):
-            cmd.add_argument("work", type=Path, help="Existing review or comparison" if name == "queue"
-                             else "Existing review workspace")
-            cmd.add_argument("--review", type=Path, help="Partial viewing receipts (default: WORK/review.json)")
-            if name == "queue":
-                cmd.add_argument("--limit", type=positive_int, help="Show at most this many next images")
-                cmd.add_argument("--out", type=Path, help="Copy only this batch to a new or empty directory")
-            else:
-                cmd.add_argument("--out", type=Path, required=True, help="New or empty handoff directory")
-            continue
         if name in ("demo", "skill"):
             cmd.add_argument("--out", type=Path, required=name != "demo", default=Path("demo"),
                              help="New or empty directory (demo defaults to ./demo)")
@@ -150,26 +142,14 @@ def parser():
             cmd.add_argument("--script", type=Path, required=True, help="UTF-8, one sentence per line")
             cmd.add_argument("--out", type=Path, required=True)
             continue
-        if name == "focus":
-            cmd.add_argument("--work", required=True, type=Path, help="Review workspace. Writes WORK/second")
-            cmd.add_argument("--timeline", type=Path, help="Defaults to WORK/actions.json if present")
-            cmd.add_argument("--suspects", type=Path, help="Defaults to WORK/suspects-1.json if present")
-            continue
-        cmd.add_argument("--out", required=True, type=Path,
-                         help="New JSON file" if name == "plan" else "New or empty directory")
+        cmd.add_argument("--out", required=name not in ("review", "diff"), type=Path,
+                         help="New or empty directory. Review and diff default to VIDEO.vqa beside the cut.")
         if name in ("probe", "review"):
             cmd.add_argument("--reference", "--reference-audio", type=Path,
                              help="Aligned reference mix for measuring audio delay")
             if name == "review":
                 cmd.add_argument("--target-lufs", type=loudness,
                                  help="Compare integrated loudness with a supplied delivery target, e.g. -16")
-                cmd.add_argument("--previous", type=Path,
-                                 help="Skip a duplicate scan if this earlier workspace has the same video bytes")
-                cmd.add_argument("--budget", type=positive_int,
-                                 help="Unique planned frames (quick 64, standard 144, deep/pro 240)")
-                cmd.add_argument("--visual-only", action="store_true",
-                                 help="Exclude sound cues from sampling; still measure the soundtrack")
-                cmd.add_argument("--timeline", type=Path, help="Action list to use for the second pass")
         elif name == "diff":
             cmd.add_argument("new", type=Path)
             cmd.add_argument("--issues", type=Path,
@@ -178,15 +158,6 @@ def parser():
                                   'frames, time or segment (seconds, end exclusive). Types: ' + ", ".join(issues.TYPES))
             cmd.add_argument("--mixes", nargs=2, type=Path, metavar=("OLD", "NEW"),
                              help="Also compare the two time-aligned lossless mixes at native precision")
-        elif name == "plan":
-            cmd.add_argument("--budget", type=positive_int, default=144)
-            cmd.add_argument("--allocation", choices=["balanced", "legacy"], default="balanced",
-                             help="Rotate cue kinds or reproduce the original fixed priorities")
-            cmd.add_argument("--timeline", type=Path, help="Optional JSON action list, in seconds")
-            cmd.add_argument("--visual-only", action="store_true",
-                             help="Keep sound findings out of the frame budget")
-            cmd.add_argument("--suspects", type=Path,
-                             help="First-pass JSON suspects with id, overview frames and optional search interval")
         else:
             cmd.add_argument("--from", dest="start", type=number, default=0, help="Start seconds, inclusive")
             cmd.add_argument("--to", dest="end", type=number, help="Stop seconds, exclusive")
@@ -194,9 +165,6 @@ def parser():
             pick.add_argument("--fps", type=number, help="Sample by presentation time without duplicating frames")
             pick.add_argument("--every", type=positive_int, default=1, help="Take every Kth frame in the window")
             pick.add_argument("--frames", help="Zero-based absolute indices, e.g. 4,8-11")
-            pick.add_argument("--plan", type=Path, help="Frame selection saved by vqa plan")
-            cmd.add_argument("--part", choices=["overview", "detail", "all"],
-                             help="With --plan, take just the overview or its complement")
             cmd.add_argument("--crop", metavar="X,Y,W,H", help="Source pixels before scaling")
             cmd.add_argument("--scale", type=number, default=1)
             cmd.add_argument("--sheet", metavar="COLUMNS", type=positive_int)
@@ -210,37 +178,75 @@ def parser():
     return app
 
 
+def beside(video):
+    return video.with_name(video.name + ".vqa")
+
+
+def project(args):
+    """Only follow a named predecessor. Never pick a file by modification time."""
+    if args.run is workspace.review:
+        if args.out is not None:
+            return
+        args.out = beside(args.video)
+        match = re.fullmatch(r"((?:.*[._ -])?[vV])([0-9]{1,9})", args.video.stem)
+        if not match or int(match[2]) < 2:
+            return
+        prefix, n = match.groups()
+        number = str(int(n)-1)
+        # At v10, both v9 and v09 are plausible. Do not choose between them.
+        labels = {number.zfill(len(n))}
+        if not n.startswith("0"):
+            labels.add(number)
+        earlier = [args.video.with_name(prefix + label + args.video.suffix) for label in labels]
+        matches = [p for p in earlier if beside(p).exists() or beside(p).is_symlink()]
+        if not matches:
+            return
+        if len(matches) > 1:
+            raise ValueError("Two earlier reports match. Use diff OLD NEW or review --out DIR.")
+        old, = matches
+        if old.is_symlink() or not old.is_file() or beside(old).is_symlink():
+            raise ValueError("Previous cut missing or linked. Use --out DIR for a separate review.")
+        if any((args.subtitles, args.script, args.stems, args.speech_model, args.reference,
+                args.target_lufs is not None, args.max_cps is not None)):
+            print("Reviewing new inputs separately. Use diff with both sets of files to compare them.")
+            return
+        args.run = diff.run
+        args.new, args.video = args.video, old
+        args.mixes = args.issues = None
+        print(f"Comparing {old.name} and {args.new.name}. Use review --out DIR for a separate review.")
+    if args.out is None:
+        args.out = beside(args.new)
+    if args.issues is None:
+        previous = beside(args.video)
+        if previous.is_symlink():
+            raise ValueError("Refusing to follow a linked report. Specify --issues DIR.")
+        if previous.exists():
+            if not previous.is_dir():
+                raise ValueError("Expected a previous review directory")
+            args.issues = previous
+            print(f"Rechecking {previous}")
+
+
 def main():
     args = parser().parse_args()
     try:
         if args.run is report.record:
             return report.record(args)
-        if args.run is budget.queue and args.out is None:
-            return budget.queue(None, args, None)
-        if args.run in (workspace.focus, report.run):
+        if args.run is report.run:
             if not args.work.is_dir():
-                raise ValueError("Expected an existing --work directory")
-            if args.run is workspace.focus:
-                args.out = args.work / "second"
-            elif args.out is None:
+                raise ValueError("Expected a review directory")
+            if args.out is None:
                 args.out = args.work / "final"
                 edition = 1
                 while args.out.is_symlink() or (args.out.exists() and
                                                 (not args.out.is_dir() or any(args.out.iterdir()))):
                     edition += 1
                     args.out = args.work / f"final-{edition}"
+        if args.run in (workspace.review, diff.run):
+            project(args)
         if args.out.is_symlink():
             raise ValueError("Choose a regular --out path, not a symbolic link")
         out = args.out.resolve()
-        if args.run is workspace.review:
-            if args.previous and (args.subtitles or args.script or args.speech_model or args.stems):
-                raise ValueError("Review sidecars in a fresh workspace without --previous")
-            workspace.check_previous(args.video, args.previous, out)
-        if args.run is plan.run:
-            if out.exists():
-                raise ValueError("Choose a new --out file for this plan")
-            args.run(FFmpeg(args.ffmpeg), args, out)
-            return 0
         out.mkdir(parents=True, exist_ok=True)
         if any(out.iterdir()):
             raise ValueError("Choose a new or empty --out directory to avoid mixing evidence")
@@ -254,10 +260,30 @@ def main():
             for p in files:
                 p.rename(out / p.name)
         print(f"{out} ({size / 1048576:.2f} MiB)")
-        if args.run is report.run:
-            print(f"Read {out / 'brief.txt'}")
-            if (out / "issues.json").is_file():
-                print(f"Snapshot: {out / 'issues.json'}. For the next edit use --issues \"{args.work}\".")
+        if args.run in (workspace.review, diff.run, report.run):
+            summary = out/"brief.txt"
+            paragraphs = summary.read_text(encoding="utf-8").strip().split("\n\n")
+            if args.run is workspace.review and args.mode != "local":
+                from .render import clean, fmt, ordered
+                print(paragraphs[0])
+                rows = ordered(load_object(out/"report.json"))
+                for row in rows[:6]:
+                    a, b = map(fmt, row["segment"])
+                    print(f"{row['id']}  {a}–{b} s  {clean(row['reason'])}")
+                if len(rows) > 6:
+                    print(f"+{len(rows)-6}  {out/'report.md'}")
+            else:
+                print("\n".join(paragraphs[:3]))
+            if (out/"report.html").exists():
+                print(out/"report.html")
+            print(summary)
+            if args.run is workspace.review and args.mode == "visual":
+                pages = sorted((out/"first").glob("sheet-*.png"))
+                for i, path in enumerate(pages, 1):
+                    print(f"{i}  first/{path.name}")
+            elif args.run is diff.run:
+                for item in load_object(out/"queue.json")["next"]:
+                    print(item["path"])
         return status or 0
     except (KeyError, TypeError, AttributeError, IndexError, OverflowError) as exc:
         print(f"vqa: malformed data or missing field: {exc}", file=sys.stderr)

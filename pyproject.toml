@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "video-qa-kit"
-version = "0.4.0"
+version = "0.5.0"
 requires-python = ">=3.10"
 description = "Local video inspection and evidence for editors and agents"
 readme = "PYPI.md"
@@ -27,11 +27,10 @@ vqa = "vqa.cli:main"
 video-qa-kit = "vqa.cli:main"
 
 [tool.setuptools]
-packages = ["vqa", "vqa.skill", "vqa.skill.questions"]
-package-dir = {"vqa.skill" = "skill", "vqa.skill.questions" = "skill/questions"}
+packages = ["vqa", "vqa.skill"]
+package-dir = {"vqa.skill" = "skill"}
 include-package-data = false
 
 [tool.setuptools.package-data]
 vqa = ["report.css", "water.flac", "mandarin.txt"]
-"vqa.skill" = ["SKILL.md", "field-guide.md", "report-format.md"]
-"vqa.skill.questions" = ["*.md"]
+"vqa.skill" = ["SKILL.md"]

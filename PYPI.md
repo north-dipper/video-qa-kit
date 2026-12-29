@@ -1,35 +1,31 @@
 # Video QA Kit
 
-## Captions and narration
-
-Use `vqa review cut.mp4 --mode speech --subtitles captions.srt --out scan --lang en --speech-language en` to check a subtitle file without opening any images. Start with `scan/brief.txt`. A reviewer can record measured issues without claiming to have heard the soundtrack.
-
-With a UTF-8 SRT and an approved script, add `--subtitles captions.srt --script script.txt` to a review. For optional offline speech recognition, install `video-qa-kit[speech,ffmpeg]` and supply a local model directory. See the [speech guide](https://github.com/north-dipper/video-qa-kit/blob/main/docs/speech.md). No model weights are bundled. Reports can include transcript text.
-
-Check a local video for flashes, black frames, freezes, audio dropouts and clipping. After editing, compare the new cut against the previous issue list. Open a timestamped report in your browser or read the plain-text brief with a screen reader.
+Find flashes, black frames and audio dropouts in local video. Recheck the next edit against the earlier issues. Start with a plain-text brief and open the evidence for the seconds that matter.
 
 [English guide](https://github.com/north-dipper/video-qa-kit) · [简体中文](https://github.com/north-dipper/video-qa-kit/blob/main/README.zh-CN.md) · [Agent instructions](https://github.com/north-dipper/video-qa-kit/blob/main/skill/SKILL.md)
 
-## Try the four-second example
+## Review one cut
 
-With uv installed, run this in a directory where you can create a new `demo` folder.
+With uv installed, replace the filename and run in a writable directory.
 
 ```sh
-uvx --from "video-qa-kit[ffmpeg]" vqa demo --lang en
+uvx --from "video-qa-kit[ffmpeg]" vqa review "cut.mp4" --mode local --lang en
 ```
 
-Read `demo/brief.txt` for the flash at 2 seconds and the sound dropout from 2.6 to 3.4 seconds. Open `demo/comparison/brief.txt` to check the revised cut.
+Read `cut.mp4.vqa/brief.txt` or open `cut.mp4.vqa/report.html` beside the video. Omit `--lang en` for Chinese. The CLI runs locally without model API keys. To preview a four-second example instead, run `uvx --from "video-qa-kit[ffmpeg]" vqa demo --lang en` and open `demo/report.html`.
 
-## Review a video
+## Compare revisions
 
-Use Python 3.10 or later in a virtual environment. On supported platforms the extra supplies FFmpeg. If you already have FFmpeg 6 or later with libx264, you can install just `video-qa-kit`.
+For repeated use, install in a Python 3.10+ virtual environment. The extra supplies FFmpeg on supported platforms. If FFmpeg 6+ with libx264 is on PATH, install just `video-qa-kit`.
 
 ```sh
 python -m pip install "video-qa-kit[ffmpeg]"
-vqa review cut.mp4 --mode local --out scan --lang en
-vqa diff cut.mp4 revised.mp4 --issues scan --out changes --lang en
+vqa review v1.mp4 --lang en
+vqa review v2.mp4 --lang en
 ```
 
-Replace the filenames with your own. Read `scan/report.html` and `changes/brief.txt`. Omit `--lang en` for Chinese. The CLI runs locally without model API keys. For content review, leave out `--mode local` and inspect the images yourself or use an assistant. An assistant may charge for its work. Check what you share with it.
+Open `v2.mp4.vqa/brief.txt`. The two files must be in the same folder. For other names use `vqa diff old.mp4 new.mp4 --lang en`. A comparison checks changes by playback time. A reviewer still needs to judge deliberate effects and retimed shots.
 
-A flash can be an intentional transition. A quiet passage can be deliberate. Sampled frames can miss brief events. Check the evidence before deciding what to change.
+For picture review, inspect the numbered sheets yourself or give your assistant the instructions exported by `vqa skill --out video-review`. Only record what you saw and heard. An assistant may charge for its work.
+
+For external captions use `--mode speech --subtitles captions.srt --speech-language en`. Transcription and subtitle alignment use an [optional local speech model](https://github.com/north-dipper/video-qa-kit/blob/main/docs/speech.md). No weights are bundled.

@@ -104,8 +104,7 @@ class CaseTests(unittest.TestCase):
             w = Path(tmp)
             vqa("review", CASES / "dropped.mp4", "--out", tmp)
             item = json.loads((w/"report.json").read_bytes())["findings"][0]
-            vqa("record", w, "--source", "human", "--seen", *item["evidence"], "--probe", "probe:1",
-                "--action", "fix", "--reason", "Missing slot", "--evidence", *item["evidence"])
+            vqa("record", w, "--source", "human", "--seen", *item["evidence"], "--fix", "1", "Missing slot")
             vqa("report", w)
             rec = json.loads((w/"final/report.json").read_bytes())["findings"][0]
             self.assertEqual(rec["frame_kind"], "missing_slot")

@@ -396,4 +396,4 @@ def run(ff, args, out):
     data["hashes"] = {p.name: fingerprint(p) for p in sorted(out.iterdir()) if p.is_file()}
     revision.write(data, out)
     print(f"{len(issues)} previous issues, {len(fresh)} new alerts, {len(changes)} visual spans, "
-          f"audio: {sound['state']}. Read brief.txt. Pass this directory to --issues for the next edit.")
+          f"audio: {sound['state']}.")

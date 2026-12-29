@@ -11,7 +11,7 @@ from .probe import LABELS, luma
 from .records import ranges
 
 TYPES = {**LABELS, "timestamp_gap": "时间间隔异常", "timestamp_order": "时间戳顺序异常",
-         "planned_frames": "计划中尚未看过整幅的帧", "focus_pass": "第二轮细查",
+         "planned_frames": "尚未看过整幅的帧",
          "unexpected_insert": "无关画面或占位素材"}
 STATUS = {"present": "已确认", "unconfirmed": "证据不足", "pending": "待复核"}
 PRIORITY = {"high": "优先看", "normal": "建议看", "low": "可后看"}
@@ -93,7 +93,9 @@ def coverage_lead(data):
     if data.get("usage", {}).get("mode") == "speech":
         return "Picture not reviewed" if data.get("lang") == "en" else "画面没审"
     c = data["coverage"]
-    if "focused" not in c:
+    if data.get("usage", {}).get("mode") == "local":
+        return "Technical checks only" if data.get("lang") == "en" else "只做了程序体检"
+    if "planned_full" not in c:
         return ""
     en = data.get("lang") == "en"
     full, total = c["full_frames"], data["video"]["frame_count"]
@@ -101,14 +103,11 @@ def coverage_lead(data):
     if not full:
         return (f"No full frames logged out of {total}" if en else
                 f"全片 {total} 帧，还没有整幅画面的观看记录")
-    if not c["focused"]:
-        return (f"Detail pass pending. Viewed {full} of {total} frames in full" if en else
-                f"还没做第二轮细查，全片 {total} 帧，已看整幅 {full} 帧")
+    if full == total:
+        return ""
     if c["complete"]:
-        if planned == total:
-            return ""
-        return (f"Sample review. All {planned} planned frames viewed out of {total} source frames" if en else
-                f"本次是抽查，全片 {total} 帧，计划的 {planned} 帧已看完")
+        return (f"Sample review. Viewed {full} of {total} source frames in full" if en else
+                f"本次是抽查，全片 {total} 帧，已看整幅 {full} 帧")
     if planned == total:
         return (f"Only {full} of {total} frames viewed in full" if en else
                 f"只看了 {total} 帧里的 {full} 帧，另有 {total-full} 帧未看全")
@@ -156,9 +155,6 @@ def decision_summary(data):
         return "复核通过", "审片人已同意交付。"
     if n:
         return f"还有 {n} 条待判断", first(ordered(data)[0])
-    open_items = [s for s in data["suspects"] if s["outcome"] == "pending"]
-    if open_items:
-        return f"有 {len(open_items)} 处需要回看", open_items[0]["observation"]
     if "reviewer" not in data:
         return "体检完成，内容待审", "程序没有筛出异常候选。画面内容与动作仍需检查。"
     if not data["approval_blockers"]:
@@ -193,16 +189,10 @@ def coverage(data):
         elif usage["mode"] != "speech":
             lines.append(f"{NAMES[usage['mode']]}审片。初审看图上限 {usage['primary']['limit']} 张，"
                          f"已记 {usage['primary']['images']} 张，剩余 {usage['primary']['left']} 张。")
-            if usage["peer"]["limit"]:
-                lines.append(f"独立复核另有 {usage['peer']['limit']} 张，已记 {usage['peer']['images']} 张。")
             if usage["over"]:
                 lines.append(f"看图记录超出分配名额 {usage['over']} 张。已保留全部记录。")
-        if "peer" in data:
-            peer = data["peer"]
-            verdict = "同意交付" if peer["agree"] else "保留意见"
-            lines.append(f"独立复核{verdict}。{peer['note']}")
-    if c["budget"] is not None:
-        lines.append(f"两轮合计上限 {c['budget']} 帧，计划 {c['planned']} 帧，已导出 {c['exported']} 帧。")
+    if c["planned"] is not None:
+        lines.append(f"选出 {c['planned']} 帧，已导出 {c['exported']} 帧。")
     if "reviewer" in data:
         actor = data["reviewer"]
         listened = ("记录了全片试听" if "source" in actor["heard"] else
@@ -210,7 +200,7 @@ def coverage(data):
         if data.get("usage", {}).get("mode") != "speech":
             lines.append(f"初审看过 {c['images']} 张图，涉及 {c['viewed']} 个不同帧号。"
                          f"其中 {c['full_frames']} 帧看过整幅，{c['crop_only']} 帧只看过局部。"
-                         f"两轮采样之外补看了 {c['additional_viewed']} 帧。")
+                         f"采样之外补看了 {c['additional_viewed']} 帧。")
         if c["clips"]:
             lines.append(f"另看了 {c['clips']} 段视频，未将慢放折算为逐帧观看。")
         if v["has_audio"]:
@@ -231,8 +221,7 @@ def coverage(data):
 
 
 def target_name(ident):
-    for prefix, title in (("probe:", "程序候选 "), ("spot:", "局部变化 "),
-                          ("suspect:", "初审疑点 "), ("review:", "复核记录 ")):
+    for prefix, title in (("probe:", "程序候选 "), ("review:", "复核记录 ")):
         if ident.startswith(prefix):
             return title + ident[len(prefix):]
     return ident
@@ -347,7 +336,6 @@ def spoken_groups(data):
 
 def spoken_dismissals(data, en):
     candidates = {row["id"]: row for row in data["detector"]["candidates"]}
-    leads = {row["id"]: row for row in data["suspects"]}
     for item in data["dismissed"]:
         key, why = item["target"], clean(item["reason"])
         if key in candidates:
@@ -357,11 +345,8 @@ def spoken_dismissals(data, en):
                 what = f"{english.LABELS.get(row['type'], row['type'])} at {at} seconds"
             else:
                 what = f"{at} 秒的{TYPES.get(row['type'], row['type'])}"
-        elif key.startswith("spot:"):
-            n = leads[key]["anchors"][0]
-            what = f"local change at frame {n}" if en else f"第 {n} 帧的局部变化"
         else:
-            what = clean(leads[key]["observation"]).rstrip("。.")
+            raise ValueError("Invalid dismissal ID")
         yield f"Dismissed — {what}. {why}" if en else f"已排除 {what}。{why}"
 
 
@@ -434,7 +419,7 @@ def brief(data):
         lines = [f"{title}. File: {filename}." if en else f"{title}。文件为 {filename}。"]
     else:
         lines = [f"{filename}. {title}." if en else f"{filename}。{title}。"]
-    if not data["findings"] and not any(s["outcome"] == "pending" for s in data["suspects"]):
+    if not data["findings"]:
         lines.append(clean(lead))
     measured = [r for r in data["findings"] if r.get("basis") == "measurement"]
     common_label = bool(measured and not data.get("reviewer", {}).get("heard"))
@@ -470,13 +455,8 @@ def brief(data):
             status = "需要修改" if fix else "已确认，需定夺" if item["status"] == "present" else STATUS[item["status"]]
             lines.append(f"{PRIORITY[item['priority']]}。{when}，{status}。{reason}")
     lines.extend(spoken_dismissals(data, en))
-    for item in data["suspects"]:
-        if item["outcome"] == "pending":
-            lines.append(("Check again. " if en else "还要查。") + clean(item["observation"]))
-        if item.get("unviewed_ranges"):
-            lines.append(("Unseen frames " if en else "该区间缺少观看记录的帧为 ")+spans(item["unviewed_ranges"], en))
     lines.extend(speech_scope(data, en))
-    missing = [k for k in data["unchecked"] if not k.startswith(("spot:", "suspect:")) and k not in speech.LABELS]
+    missing = [k for k in data["unchecked"] if k not in speech.LABELS]
     if not data.get("speech") and any(k in speech.LABELS for k in data["unchecked"]):
         lines.append("No caption, narration or stem comparison." if en else "未核对外挂字幕、旁白和混音分轨。")
     if data.get("usage", {}).get("mode") == "speech":
@@ -611,22 +591,8 @@ def render(data):
         gallery(item["evidence"], prefix)
         html.append("</article>")
     heading("decisions")
-    if "peer" in data:
-        para(("Peer review · " if en else "独立复核材料 · ") + data["peer"]["source"])
-        gallery(data["peer"]["seen"])
-    if not data.get("peer") and not data["suspects"] and not data["dismissed"] and not data["resolutions"]:
-        para("No additional concerns or dismissals." if en else "没有另行登记的疑点或排除记录。")
-    for item in data["suspects"]:
-        outcome = {"pending": "尚未处理", "dismissed": "已排除"}.get(item["outcome"], target_name(item["outcome"]))
-        para(f"{item['id']} · {item['observation']} · {item['outcome']}" if en else
-             f"{target_name(item['id'])}　{item['observation']}　{outcome}")
-        if item.get("unviewed_ranges"):
-            para("Unseen frames " + spans(item["unviewed_ranges"], True) if en else
-                 f"区间内缺少观看记录的帧为 {spans(item['unviewed_ranges'])}。")
-        if item["unviewed_neighbors"]:
-            para("Unseen anchors or neighbors " + spans(ranges(item["unviewed_neighbors"]), True) if en else
-                 f"引用帧和紧邻帧中，尚未看过 {spans(ranges(item['unviewed_neighbors']))}。")
-        gallery(item["context"])
+    if not data["dismissed"] and not data["resolutions"]:
+        para("No decisions recorded." if en else "没有另行登记判断。")
     for target, result in data["resolutions"].items():
         if target.startswith("probe:") and result != "dismissed":
             para(f"{target} → {result}" if en else f"{target_name(target)} 见{target_name(result)}。")

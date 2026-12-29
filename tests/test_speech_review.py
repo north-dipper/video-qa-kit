@@ -209,7 +209,7 @@ class SpeechCLI(unittest.TestCase):
                  "--script",self.script,"--out",self.w)
 
     def test_first_frame_and_unrelated_extra_folder(self):
-        self.start("quick")
+        self.start("visual")
         w = self.w
         (w/"extra"/"notes").mkdir(parents=True)
         (w/"extra"/"notes"/"draft.txt").write_text("personal notes")
@@ -217,8 +217,7 @@ class SpeechCLI(unittest.TestCase):
         self.assertEqual(event["frames"][0],15)
         self.assertEqual(event["frames"][-1],47)
         names = event["evidence"][:2]
-        self.cli("record",w,"--source","engineering","--seen",*names,"--probe","probe:1",
-                 "--action","fix","--reason","typo","--evidence",*names)
+        self.cli("record",w,"--source","engineering","--seen",*names,"--fix","1","typo")
         self.cli("report",w)
         row, = read(w/"final/report.json")["findings"]
         self.assertEqual(row["frames"],[15])
@@ -228,14 +227,13 @@ class SpeechCLI(unittest.TestCase):
         self.start()
         w = self.w
         self.assertFalse(list(w.rglob("*.png")))
-        self.assertFalse(json.loads(self.cli("queue",w).stdout)["next"])
-        args = ["record",w,"--source","engineering","--measured","--probe","probe:1",
-                "--reason","script mismatch","--action"]
-        for invalid in (["dismiss"], ["fix","--heard","source"], ["fix","--frames",15],["fix","--approve"]):
+        args = ["record",w,"--source","engineering","--measured"]
+        for invalid in (["--dismiss","1","no"], ["--fix","1","typo","--heard","source"],
+                        ["--fix","1","typo","--frames",15],["--fix","1","typo","--approve"]):
             self.cli(*args,*invalid,code=1)
             self.assertFalse((w/"review.json").exists())
-        self.cli(*args,"fix")
-        self.cli(*args,"fix",code=1)
+        self.cli(*args,"--fix","1","script mismatch")
+        self.cli(*args,"--fix","1","script mismatch",code=1)
         self.cli("record",w,"--approve",code=1)
         self.cli("report",w,"--require-ready",code=3)
         final = read(w/"final/report.json")
@@ -253,8 +251,26 @@ class SpeechCLI(unittest.TestCase):
         path.write_bytes(path.read_bytes()+b" ")
         self.cli("report",w,code=1)
 
-    def test_local_stays_detector_only_and_focus_stays_opt_in(self):
+    def test_multiple_actions_commit_together_or_not_at_all(self):
+        self.subs.write_text("1\n00:00:00,100 --> 00:00:00,500\nLong example caption\n",encoding="utf-8")
+        self.start()
+        w = self.w
+        rows = read(w/"report.json")["findings"]
+        self.assertGreaterEqual(len(rows),2)
+        args = ["record",w,"--source","engineering","--measured","--fix","1","First correction"]
+        self.cli(*args,"--decide","9999","Unsupported",code=1)
+        self.assertFalse((w/"review.json").exists())
+        self.cli(*args,"--decide","2","Verify first")
+        before = (w/"review.json").read_bytes()
+        self.cli(*args,code=1)
+        self.assertEqual((w/"review.json").read_bytes(),before)
+        self.cli("report",w)
+        result = read(w/"final/report.json")
+        self.assertEqual(len(result["resolutions"]),2)
+        self.assertEqual(result["reviewer"]["heard"],[])
+        self.assertEqual(result["reviewer"]["seen"],[])
+
+    def test_local_stays_detector_only(self):
         self.start("local")
-        self.cli("record",self.w,"--source","human","--measured","--probe","probe:1",
-                 "--action","fix","--reason","mismatch",code=1)
-        self.cli("review",self.film,"--mode","speech","--visual-only","--out",self.root/"conflict",code=1)
+        self.cli("record",self.w,"--source","human","--measured","--fix","1","mismatch",code=1)
+        self.cli("review",self.film,"--mode","speech","--visual-only","--out",self.root/"conflict",code=2)

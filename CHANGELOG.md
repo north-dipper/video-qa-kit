@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 · Release candidate
+
+- Run `vqa review cut.mp4` to see numbered events and one set of labelled sheets. Keep `--mode local` for technical checks and `--mode speech` for captions and sound without pictures. The old quick, standard, deep and pro settings have been removed.
+- Check consecutive cuts in one folder with the same command. Starting at `cut-v2.mp4`, the tool picks up the previous cut's actual decisions and carries open issues forward. For other names use `vqa diff old.mp4 new.mp4`. Add `--out DIR` to `review` for an independent scan.
+- Record several decisions at once with `--fix`, `--decide` or `--dismiss`. Enter only the sheets you opened and clips you heard. Measurements alone still never count as listening. Approval now requires full framing at every source frame, even if all sampled pictures were reviewed.
+- Retired the two-pass plan, focus, queue and peer workflows, custom allocation and timeline inputs, and the separate question sheets. The extra steps took more work and missed more annotations in our small continuity trial. Use the single bundled skill and request specific frames only as needed.
+- Breaking change for 0.x scripts. Keep [0.4.0](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.4.0) for old workspaces or export an issue list before switching. Existing videos and reports are never overwritten.
+
 ## [0.4.0](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.4.0) · 2026-12-27
 
 - Use `diff --mode speech` to recheck captions and narration without pictures. Confirm measured timing repairs and record new findings in the comparison itself. Matching voice stems take precedence for timing, conflicting clocks are reported separately, and unchanged audio can retain earlier transcription across a revision.
