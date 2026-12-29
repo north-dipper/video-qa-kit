@@ -1,6 +1,6 @@
 # Video QA Kit
 
-[简体中文](README.zh-CN.md) · [Download a sample report](https://github.com/north-dipper/video-qa-kit/releases/download/v0.4.0/video-qa-kit-0.4.0.zip) · [Install](#install-and-try-it)
+[简体中文](README.zh-CN.md) · [Download the 0.5.0 sample](https://github.com/north-dipper/video-qa-kit/releases/download/v0.5.0/video-qa-kit-0.5.0.zip) · [Install](#install-and-try-it) · [PyPI](https://pypi.org/project/video-qa-kit/)
 
 Locate flashes, black frames and sound dropouts in a local video. With an optional speech model, check external captions against the narration. Start with the timestamps and inspect the evidence you need.
 
@@ -20,16 +20,16 @@ Open `cut.mp4.vqa/report.html` beside the video for timestamps, frames and audio
 
 ## Install and try it
 
-These instructions cover the 0.5.0 source. To preview a report without installing, extract the 0.4.0 sample above and open `example-en/report.html`.
+To preview a report without installing, extract the sample above and open `example-en/report.html`.
 
-In a Python 3.10+ virtual environment, run the following in the source folder. The extra supplies FFmpeg on supported systems. If FFmpeg 6+ with libx264 is already available, `python -m pip install .` suffices.
+Use a Python 3.10+ virtual environment. The extra supplies FFmpeg on supported systems. If you already have FFmpeg 6+ with libx264, omit `[ffmpeg]`.
 
 ```sh
-python -m pip install ".[ffmpeg]"
+python -m pip install "video-qa-kit[ffmpeg]==0.5.0"
 vqa demo --lang en
 ```
 
-Open `demo/report.html` for a one-frame flash at 2 seconds and missing waves from 2.6 to 3.4 seconds. Read `demo/comparison/brief.txt` to check the repairs. With uv, run `uvx --from ".[ffmpeg]" vqa demo --lang en` directly from the source folder. Omit `--lang en` for Chinese.
+Open `demo/report.html` for a one-frame flash at 2 seconds and missing waves from 2.6 to 3.4 seconds. Read `demo/comparison/brief.txt` to check the repairs. With uv, run `uvx --from "video-qa-kit[ffmpeg]==0.5.0" vqa demo --lang en` in a writable folder. Omit `--lang en` for Chinese. To install from a source checkout, use `python -m pip install ".[ffmpeg]"` in its root.
 
 ## Check your own video
 

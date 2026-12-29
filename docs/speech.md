@@ -14,10 +14,10 @@ Read `text-check/brief.txt` first. The script is optional. SRT alone checks cue 
 
 ## Add offline recognition
 
-Install from the source folder in a virtual environment with Python 3.10 or newer. The optional FFmpeg extra can be omitted when a working FFmpeg binary is already available. Download weights once on a connected machine or bring a local copy. The following example uses the [multilingual small model](https://huggingface.co/Systran/faster-whisper-small) at a fixed revision.
+Install in a virtual environment with Python 3.10 or newer. The optional FFmpeg extra can be omitted when a working FFmpeg binary is already available. Download weights once on a connected machine or bring a local copy. The following example uses the [multilingual small model](https://huggingface.co/Systran/faster-whisper-small) at a fixed revision.
 
 ```sh
-python -m pip install ".[speech,ffmpeg]"
+python -m pip install "video-qa-kit[speech,ffmpeg]==0.5.0"
 python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-small', revision='536b0662742c02347bc0e980a01041f333bce120', local_dir='speech-model', allow_patterns=['config.json','model.bin','tokenizer.json','vocabulary.txt'])"
 ```
 

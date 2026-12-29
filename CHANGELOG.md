@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 · Release candidate
+## [0.5.0](https://github.com/north-dipper/video-qa-kit/releases/tag/v0.5.0) · 2026-12-29
 
 - Read the current decision in the same `brief.txt` after each record. Older briefs go into `history/`. Separate receipt exports keep the current brief intact.
 - Inspect a short run of changed frames in one old/new sheet with frame numbers and timestamps. Each decision still needs evidence for every selected position.

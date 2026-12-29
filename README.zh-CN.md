@@ -1,6 +1,6 @@
 # Video QA Kit
 
-[English](README.md) · [免安装看示例](https://github.com/north-dipper/video-qa-kit/releases/download/v0.4.0/video-qa-kit-0.4.0.zip) · [安装](#安装和试用)
+[English](README.md) · [免安装看示例](https://github.com/north-dipper/video-qa-kit/releases/download/v0.5.0/video-qa-kit-0.5.0.zip) · [安装](#安装和试用) · [PyPI](https://pypi.org/project/video-qa-kit/)
 
 **哪一秒闪白了？哪句字幕跟旁白没对上？** Video QA Kit 在本地检查成片，把需要回看的时间、画面和声音列出来。核对旁白需要选装语音模型。
 
@@ -20,16 +20,16 @@ vqa review "短片.mp4" --mode local
 
 ## 安装和试用
 
-本页对应 0.5.0 源码。上面的 0.4.0 体验包仅供预览，解压后打开 `example/report.html` 即可。
+想先看效果，解压上面的 0.5.0 体验包，打开 `example/report.html`，也可以直接听 `example/brief.txt`。
 
-在 Python 3.10 或更新版本的独立环境里，进入解压的源码目录安装。支持的平台会一起装好 FFmpeg。已有 FFmpeg 6 以上版本和 libx264 时，只需 `python -m pip install .`。
+在 Python 3.10 或更新版本的独立环境里安装。支持的平台会一起装好 FFmpeg。已有 FFmpeg 6 或更新版本和 libx264 时，可以省去 `[ffmpeg]`。
 
 ```sh
-python -m pip install ".[ffmpeg]"
+python -m pip install "video-qa-kit[ffmpeg]==0.5.0"
 vqa demo
 ```
 
-四秒示例在第 2 秒闪白，2.6 到 3.4 秒海浪声中断。看 `demo/report.html`，再听 `demo/comparison/brief.txt` 里的修订结果。装有 uv 也可直接在源码目录运行 `uvx --from ".[ffmpeg]" vqa demo`。英文报告加 `--lang en`。
+四秒示例在第 2 秒闪白，2.6 到 3.4 秒海浪声中断。看 `demo/report.html`，再听 `demo/comparison/brief.txt` 里的修订结果。装有 uv 也可在可写目录直接运行 `uvx --from "video-qa-kit[ffmpeg]==0.5.0" vqa demo`。英文报告加 `--lang en`。从源码安装时，在源码目录运行 `python -m pip install ".[ffmpeg]"`。
 
 ## 改过再查
 
